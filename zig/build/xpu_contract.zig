@@ -131,7 +131,7 @@ pub fn flashnextFp8(b: *std.Build, ocloc: []const u8, device: []const u8) std.Bu
     run.addFileArg(b.path(dir ++ "/flashnext.cl"));
     run.addArgs(&.{ "-device", device, "-options", opts, "-output_no_suffix", "-output", "flashnext_fp8", "-out_dir" });
     run.setCwd(b.path("."));
-    for ([_][]const u8{ "fn_dpas.cl", "fn_mixers.cl", "fn_moe_head.cl" }) |part| {
+    for ([_][]const u8{ "fn_dpas.cl", "fn_mixers.cl", "fn_moe_head.cl", "fn_dflash2.cl" }) |part| {
         run.addFileInput(b.path(b.fmt("{s}/{s}", .{ dir, part })));
     }
     return run.addOutputDirectoryArg("ocloc-flashnext_fp8").path(b, "flashnext_fp8.bin");
