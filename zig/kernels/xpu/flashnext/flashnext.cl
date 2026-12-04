@@ -274,3 +274,7 @@ KERNEL(256) void fn_bf16_to_f32(global const ushort *IN, global float *OUT, int 
 #include "fn_dpas.cl"
 #include "fn_mixers.cl"
 #include "fn_moe_head.cl"
+
+#ifdef FN_QWEN4_FP8
+#include "fn_dflash2.cl"
+#endif
