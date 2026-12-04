@@ -7,6 +7,7 @@ const ple = @import("xpu_ple.zig");
 const ld = @import("xpu_load.zig");
 pub const st = @import("xpu_state.zig");
 pub const ops = @import("xpu_ops.zig");
+pub const dflash2_taps = @import("xpu_dflash2_taps.zig");
 
 pub const has_qwen4_fp8 = kbin.flashnext_fp8.len != 0;
 
@@ -56,6 +57,7 @@ pub const Runner = struct {
     own: Seq = undefined,
     cur: *Seq = undefined,
     last_rows: u32 = 0,
+    tap_capture: ?dflash2_taps.Capture = null,
 
     pub fn initTp(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, max_len: usize, tp: usize, want_mtp: bool, chunk_cap_in: usize) !*Runner {
         const chunk_cap = @min(@max(chunk_cap_in, ld.chunk_rows), ld.max_chunk_rows);
@@ -261,6 +263,7 @@ pub const Runner = struct {
                 const a = &r.acts[rk];
                 const lw = &r.weights[rk].layers[l];
                 try ops.hcReadout(d, a, lw.attn_hc, a.h, a.branch, a.inj, pending_br, rows);
+                if (rk == 0) if (r.tap_capture) |taps| try taps.copy(d, a.mixed, l, rows);
             }
             for (0..r.tp) |rk| {
                 const a = &r.acts[rk];
