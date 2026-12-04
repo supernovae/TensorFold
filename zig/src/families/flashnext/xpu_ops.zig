@@ -488,6 +488,7 @@ pub fn verifyMulti(r: *Runner, seqs: []*Seq, wins: []const []const u32) !void {
             const a = &r.acts[rk];
             const lw = &r.weights[rk].layers[l];
             try hcReadout(d, a, lw.attn_hc, a.h, a.branch, a.inj, pending_br, total);
+            if (rk == 0) if (r.tap_capture) |taps| try taps.copy(d, a.mixed, l, total);
             const out_dst = if (r.tp > 1) r.comm.currentSendBuf(rk) else a.branch;
             if (lw.linear) {
                 try r.gdnMultiRank(rk, lw, ld.linearIndex(l), seqs, wins, total, out_dst);
