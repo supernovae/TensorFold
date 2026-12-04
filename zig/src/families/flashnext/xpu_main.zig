@@ -11,11 +11,16 @@ pub fn main(init: std.process.Init) !void {
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
     if (argv.len < 3) {
         std.debug.print("usage: xpu-flashnext MODEL_DIR (--check-checkpoint | --bench=N | --sweep-chunks=N | --teacher-forced=IDS_FILE | --dflash2-taps=IDS_FILE | --dflash2-shared-taps=IDS_FILE | IDS_FILE) [STEPS]\n", .{});
+        std.debug.print("       xpu-flashnext MODEL_DIR --dflash2=DRAFT_DIR IDS_FILE [STEPS]\n", .{});
         return;
     }
     if (std.mem.eql(u8, argv[2], "--check-checkpoint")) return checkCheckpoint(io, argv[1]);
 
-    const steps: usize = if (argv.len > 3) try std.fmt.parseInt(usize, argv[3], 10) else 32;
+    const dflash_prefix = "--dflash2=";
+    const dflash_run = std.mem.startsWith(u8, argv[2], dflash_prefix);
+    if (dflash_run and argv.len < 4) return error.InvalidDraftFixture;
+    const step_arg: usize = if (dflash_run) 4 else 3;
+    const steps: usize = if (argv.len > step_arg) try std.fmt.parseInt(usize, argv[step_arg], 10) else 32;
     const env = @import("sys").environment;
     try env.checkScope(.xpu, env.Process{});
     const tp: usize = try env.read(u32, "XPU_TP", 4);
@@ -44,7 +49,7 @@ pub fn main(init: std.process.Init) !void {
         while (bit.next()) |part| try bench_lens.append(gpa, try std.fmt.parseInt(usize, part, 10));
     } else {
         const prefix_len = if (teacher) teacher_prefix.len else if (taps) taps_prefix.len else if (shared_taps) shared_taps_prefix.len else 0;
-        const file = argv[2][prefix_len..];
+        const file = if (dflash_run) argv[3] else argv[2][prefix_len..];
         const text = try std.Io.Dir.cwd().readFileAlloc(io, file, gpa, .limited(16 << 20));
         defer gpa.free(text);
         var it = std.mem.tokenizeAny(u8, text, " \t\r\n,[]");
@@ -67,6 +72,7 @@ pub fn main(init: std.process.Init) !void {
         .{ if (e.r.shp.model.fp8) "Qwen4-35B-A3B-FP8 W8A16" else "Qwen3.8-Flash-Next", tp, e.solo_rows, e.head != null, @as(f64, @floatFromInt(e.allocatedBytesPerRank())) / (1 << 30), @as(f64, @floatFromInt(e.r.ngram.total_bytes)) / (1 << 30), e.load_seconds },
     );
 
+    if (dflash_run) return @import("xpu_dflash2_run.zig").run(e, io, argv[1], argv[2][dflash_prefix.len..], file_ids.items, steps);
     if (taps or shared_taps) return @import("xpu_dflash2_probe.zig").run(e, io, file_ids.items, shared_taps);
     if (teacher) {
         if (steps == 0 or steps >= file_ids.items.len or file_ids.items.len > ctx) return error.InvalidTeacherForcedFixture;
