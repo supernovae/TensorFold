@@ -1,0 +1,10 @@
+width=256 R=1 median_us=9.79 low=9.79 high=9.79 crc=a6517d8f
+width=256 R=2 median_us=9.90 low=9.90 high=9.90 crc=5eb198a3
+width=256 R=4 median_us=9.90 low=9.90 high=9.90 crc=d3af25ab
+width=256 R=7 median_us=9.69 low=9.69 high=9.69 crc=619824b1
+width=256 R=16 median_us=10.63 low=10.63 high=10.63 crc=492b2dd4
+width=128 R=1 median_us=9.69 low=9.69 high=9.69 crc=d8567166
+width=128 R=2 median_us=9.79 low=9.79 high=9.79 crc=0aa042ee
+width=128 R=4 median_us=9.90 low=9.90 high=9.90 crc=e3555a71
+width=128 R=7 median_us=9.79 low=9.79 high=9.79 crc=5432b2fd
+width=128 R=16 median_us=9.69 low=9.69 high=9.69 crc=89124cc2
