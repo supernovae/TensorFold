@@ -167,7 +167,7 @@ fn compare(r: *Runner, rk: usize, pool: *anyopaque, pos: usize, row: usize, sub:
 
 pub fn prefill(r: *Runner, layer: usize, pos: usize, rows: usize) !void {
     const ai = ld.attnIndex(layer);
-    const audit = getenv("TF_QSA_COMPARE") != null and (pos == 0 or pos == 32768 or pos == 61440 or rows % tile != 0);
+    const audit = getenv("TF_QSA_COMPARE") != null;
     const host = if (audit) try r.devs[0].g.hostAlloc(tile_bytes * 2) else null;
     defer if (host) |ptr| r.devs[0].g.free(ptr);
     var checked: usize = 0;
