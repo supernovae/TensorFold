@@ -27,8 +27,10 @@ const Context = struct {
 
     fn generate(raw: *anyopaque, token_ids: []const u32, max_tokens: u32, callback: model.TokenCallback, ctx: ?*anyopaque) !model.GenStats {
         const c: *Context = @ptrCast(@alignCast(raw));
+        std.debug.print("reference_inputs {any}\n", .{token_ids});
         const Emit = struct {
             pub fn token(e: @This(), id: u32) !bool {
+                std.debug.print("reference_token {d}\n", .{id});
                 if (id == e.chat_end) return false;
                 return if (e.callback) |send| send(e.ctx, id) else true;
             }

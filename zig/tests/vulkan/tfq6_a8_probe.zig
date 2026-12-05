@@ -29,7 +29,7 @@ pub fn main(init: std.process.Init) !u8 {
     defer rt.close();
     var d = try vk.Device.open(&rt, .{ .features = .{ .storage16 = true, .int16 = true } });
     defer d.close();
-    if (d.properties.vendorID != 0x1002) return error.ExpectedAmdVulkanDevice;
+    if (d.properties.vendorID != 0x8086) return error.ExpectedIntelVulkanDevice;
     var cmd = try vk.Commands.init(&d);
     defer cmd.deinit();
     var staging = try vk.Buffer.init(&d, .staging, 64 << 10);
@@ -40,14 +40,14 @@ pub fn main(init: std.process.Init) !u8 {
     defer omit_su.deinit();
     var omit_sv = try op.Ops.init(&d, control_sv);
     defer omit_sv.deinit();
-    for (7..13) |rate| {
+    for (3..13) |rate| {
         const bits: u32 = @intCast(rate);
         try fixture(init.gpa, &d, &cmd, staging, &kernels, bits, .bf16, .f32, .exact);
         try fixture(init.gpa, &d, &cmd, staging, &kernels, bits, .f32, .bf16, .exact);
     }
     try fixture(init.gpa, &d, &cmd, staging, &omit_su, 9, .bf16, .f32, .omit_su);
     try fixture(init.gpa, &d, &cmd, staging, &omit_sv, 9, .bf16, .f32, .omit_sv);
-    std.debug.print("PASS AMD Vulkan TFP6 12/12 projection cells, exact A8 scales/bytes, both calibration controls and buffer guards\n", .{});
+    std.debug.print("PASS Intel Vulkan TFP6 20/20 projection cells, exact A8 scales/bytes, both calibration controls and buffer guards\n", .{});
     return 0;
 }
 

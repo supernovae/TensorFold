@@ -48,7 +48,7 @@ pub const Project = extern struct {
         const original = if (p.original_out_cols == 0) p.out_cols else p.original_out_cols;
         if (p.rows == 0 or p.cols == 0 or p.out_cols == 0 or p.cols % 128 != 0 or p.out_cols % 128 != 0 or
             original > p.out_cols or p.out_stride < original or !validFlags(p.tensor_flags) or
-            p.rate_x2 < 7 or p.rate_x2 > 12)
+            p.rate_x2 < 3 or p.rate_x2 > 12)
             return error.Invalid;
         const cells = try count(@as(u64, p.rows) * p.cols);
         const blocks = @as(u64, p.cols / 128) * (p.out_cols / 128);
@@ -114,6 +114,6 @@ test "native Vulkan TFP6 shapes and odd FP16 calibration descriptor offsets" {
     bad.tensor_flags = 15;
     try std.testing.expectError(error.Invalid, bad.plan());
     bad.tensor_flags = 11;
-    bad.rate_x2 = 6;
+    bad.rate_x2 = 2;
     try std.testing.expectError(error.Invalid, bad.plan());
 }

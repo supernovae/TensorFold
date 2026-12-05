@@ -25,7 +25,7 @@ pub const Descriptor = struct {
 
     fn from(h: format.Tfp6Header, m: *align(1) const format.Tfp6TensorMeta) !Descriptor {
         if (!m.hasA8()) return error.VulkanTfq6RequiresA8;
-        if (m.isMixed() or m.rate_x2 < 7 or m.rate_x2 > 12 or m.r != m.origR() or m.c != m.origC())
+        if (m.isMixed() or m.rate_x2 < 3 or m.rate_x2 > 12 or m.r != m.origR() or m.c != m.origC())
             return error.VulkanTfq6UnsupportedFormat;
         return .{
             .weight_offset = try byteOffset(h.off_weights, m.word_off, 4),
