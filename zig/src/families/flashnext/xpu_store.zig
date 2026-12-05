@@ -37,7 +37,7 @@ pub const max_tp: usize = 4;
 pub const max_verify_rows: usize = 16;
 pub const chunk_rows: usize = 64;
 pub const default_solo_rows: usize = 2048;
-pub const max_chunk_rows: usize = 2048;
+pub const max_chunk_rows: usize = 4096;
 pub const attn_tile_rows: usize = 64;
 
 pub const Tensor = core.safetensors.Tensor;
@@ -178,6 +178,21 @@ pub const Kernels = struct {
     bf16_to_f32: ze.H,
 };
 
+pub const PrefillTiming = struct {
+    pub const capacity = 4096;
+    pub const Kind = enum { gdn, qsa, sparse_attn, routed_dpas, dense_dpas, router_compact, hyper_connection, other };
+    events: [capacity]ze.H,
+    kinds: [capacity]Kind = undefined,
+    used: usize = 0,
+
+    fn event(t: *PrefillTiming, kernels: Kernels, k: ze.H) !ze.H {
+        if (t.used == capacity) return error.PrefillTimingFull;
+        t.kinds[t.used] = if (k == kernels.gdn_rows) .gdn else if (k == kernels.qsa_scores or k == kernels.qsa_select or k == kernels.qsa_pool) .qsa else if (k == kernels.attn_sparse or k == kernels.attn_merge) .sparse_attn else if (k == kernels.moe_up_dpas or k == kernels.moe_down_dpas) .routed_dpas else if (k == kernels.qmm_bf16 or k == kernels.qmm_f32 or k == kernels.moe_sh_up_dpas) .dense_dpas else if (k == kernels.moe_compact or k == kernels.route_topk or k == kernels.router_mm) .router_compact else if (k == kernels.hc_upmix_dpas or k == kernels.hc_down_wide or k == kernels.hc_writeback_norm) .hyper_connection else .other;
+        defer t.used += 1;
+        return t.events[t.used];
+    }
+};
+
 pub const Dev = struct {
     model: geometry.Shape,
     g: ze.Gpu,
@@ -186,6 +201,8 @@ pub const Dev = struct {
     staging: []u8 = &.{},
     staging_used: usize = 0,
     allocated: usize = 0,
+    prefill_timing: ?*PrefillTiming = null,
+    gdn_value_tile: u32 = 8,
 
     pub fn initFromGpu(g: ze.Gpu, model: geometry.Shape) !Dev {
         var d: Dev = .{ .model = model, .g = g, .list = null, .k = undefined };
@@ -340,7 +357,8 @@ pub const Dev = struct {
 
     pub fn launch(d: *Dev, k: ze.H, groups: ze.GroupCount, args: anytype) !void {
         inline for (args, 0..) |v, i| try d.g.arg(k, @intCast(i), v);
-        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, null, 0, null));
+        const ev = if (d.prefill_timing) |t| try t.event(d.k, k) else null;
+        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, ev, 0, null));
     }
 };
 

@@ -40,8 +40,12 @@ pub fn main(init: std.process.Init) !void {
     const shared_taps_prefix = "--dflash2-shared-taps=";
     const taps = std.mem.startsWith(u8, argv[2], taps_prefix);
     const shared_taps = std.mem.startsWith(u8, argv[2], shared_taps_prefix);
+    const probe_long = std.mem.eql(u8, argv[2], "--probe-prefill-long");
+    const probe = probe_long or std.mem.eql(u8, argv[2], "--probe-prefill");
     const sweep = if (std.mem.startsWith(u8, argv[2], "--sweep-chunks=")) try std.fmt.parseInt(usize, argv[2][15..], 10) else null;
-    if (sweep != null) {
+    if (probe) {
+        if (ctx < (if (probe_long) @as(usize, 65216) else 36864)) return error.PromptTooLong;
+    } else if (sweep != null) {
         if (sweep.? == 0 or steps == 0 or steps >= ctx or sweep.? > ctx - steps - 1) return error.PromptTooLong;
     } else if (std.mem.startsWith(u8, argv[2], "--bench=")) {
         var bit = std.mem.tokenizeScalar(u8, argv[2][8..], ',');
@@ -59,7 +63,7 @@ pub fn main(init: std.process.Init) !void {
         .context = ctx,
         .tp = tp,
         .mtp = want_mtp,
-        .solo_rows = chunk,
+        .solo_rows = if (probe) 4096 else chunk,
         .mtp_drafts = mtp_depth,
         .mtp_conf = mtp_conf,
     });
@@ -77,6 +81,8 @@ pub fn main(init: std.process.Init) !void {
         if (steps == 0 or steps >= file_ids.items.len or file_ids.items.len > ctx) return error.InvalidTeacherForcedFixture;
         return teacherForced(e, file_ids.items[0..steps], file_ids.items[steps..]);
     }
+    if (probe_long) return @import("xpu_prefill_probe.zig").runLong(e);
+    if (probe) return @import("xpu_prefill_probe.zig").run(e);
     if (sweep) |len| return sweepChunks(e, len, steps);
     if (bench_lens.items.len > 0) {
         var can_sweep = bench_lens.items.len > 1 and !verify_test;

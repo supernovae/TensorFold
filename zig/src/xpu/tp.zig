@@ -24,6 +24,7 @@ pub const TpComm = struct {
     tp: usize,
     max_bytes: usize,
     paired_f32: bool = false,
+    rs_threshold_f32: usize = RS_THRESHOLD_BYTES,
     send_buf: [MAX_TP][RING_SLOTS]*anyopaque = undefined,
     rs_buf: [MAX_TP][RING_SLOTS]*anyopaque = undefined,
     k: [MAX_TP]Kernels = undefined,
@@ -242,7 +243,7 @@ pub const TpComm = struct {
         }
 
         const n4: u32 = @intCast(count_f32 / 4);
-        const use_rs = c.tp == 4 and bytes > RS_THRESHOLD_BYTES and (n4 % 4 == 0);
+        const use_rs = c.tp == 4 and bytes > c.rs_threshold_f32 and (n4 % 4 == 0);
         if (!use_rs) {
             const groups: ze.GroupCount = .{ .x = (n4 + 255) / 256 };
             for (0..c.tp) |r| {
