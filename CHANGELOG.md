@@ -29,6 +29,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 - The experimental Qwen4 FP8 XPU server shares plain decode across request lanes and can resume raw completion prefixes. (#6426).
 
+- Four B70s can share ordered sparse attention indices when prefilling long prompts on the experimental Qwen4 FP8 target. (#6432).
+
 - Release notes for 1.3.10 in docs/releases/1.3.10.md (#6384).
 
 ## 1.3.10
