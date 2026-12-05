@@ -53,6 +53,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 - The Qwen4 FP8 Xe2 prefill path uses two Gated DeltaNet value tiles per workgroup. (#6433).
 
+- Four B70s can share ordered sparse attention indices when prefilling long prompts on the experimental Qwen4 FP8 target. (#6432).
+
 - Release notes for 1.3.10 in docs/releases/1.3.10.md (#6384).
 
 ## 1.3.10

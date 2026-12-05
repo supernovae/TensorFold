@@ -225,7 +225,7 @@ pub const Dev = struct {
             .shift_window = try d.loadK(m, "fn_shift_window", 256),
             .gdn_front = try d.loadK(m, "fn_gdn_front", 256),
             .gdn_rows = try d.loadK(m, "fn_gdn_rows", 16),
-            .gdn_rows_prefill = if (model.fp8) try d.loadK(m, "fn_gdn_rows_prefill", 16) else null,
+            .gdn_rows_prefill = if (model.format == .fp8) try d.loadK(m, "fn_gdn_rows_prefill", 16) else null,
             .gdn_norm = try d.loadK(m, "fn_gdn_norm", 128),
             .attn_prep = try d.loadK(m, "fn_attn_prep", 256),
             .qsa_pool = try d.loadK(m, "fn_qsa_pool", 128),
