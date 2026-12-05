@@ -47,6 +47,7 @@ pub const records = [_]Record{
     nativeRecord("flashnext_ultra", "fn_ultra_dense", 64, 0, 16),
     nativeRecord("flashnext_ultra", "fn_ultra_dense_pair", 64, 0, 16),
     nativeRecord("flashnext_ultra", "fn_ultra_dense_quad", 64, 0, 16),
+    nativeRecord("flashnext_ultra", "fn_ultra_dense_panels", 256, 8192, 16),
     nativeRecord("flashnext_ultra", "fn_ultra_hc_down", 64, 0, 16),
     nativeRecord("flashnext_ultra", "fn_ultra_hc_upmix", 64, 0, 16),
     nativeRecord("flashnext_fp8", "fn_moe_up_1", 64, 512, 16),

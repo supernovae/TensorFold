@@ -371,6 +371,43 @@ KERNEL(64) void fn_ultra_dense(global const ushort *x, global const uint *w, glo
   else ((global ushort *)out)[r*n+col] = to_bf(value);
 }
 
+// Split the independent 64-wide panel dots across SIMD16 subgroups.
+KERNEL(256) void fn_ultra_dense_panels(global const ushort *x, global const uint *w, global uchar *out,
+                                      uint k, uint n, uint f32_out) {
+  const uint local_id = get_local_id(0), lane = local_id % 16, subgroup = local_id / 16;
+  const uint group = get_group_id(0), col = group * 16 + lane, row = get_group_id(1);
+  const uint panels = k / 64;
+  local float parts[128 * 16];
+  if (col < n) {
+    x += row * k;
+    w += group * (k / 2) * 16 + lane;
+    for (uint panel = subgroup; panel < panels; panel += 16) {
+      const uint start = panel * 64;
+      global const uint *packed = w + panel * 32 * 16;
+      float part[32];
+      #pragma unroll
+      for (uint j = 0; j < 16; ++j) {
+        const uint a = packed[j * 16], b = packed[(16+j) * 16];
+        part[2*j] = fma(bf(x[start+32+2*j]), bf((ushort)b), bf(x[start+2*j]) * bf((ushort)a));
+        part[2*j+1] = fma(bf(x[start+33+2*j]), bf((ushort)(b>>16)), bf(x[start+2*j+1]) * bf((ushort)(a>>16)));
+      }
+      #pragma unroll
+      for (uint step = 16; step; step >>= 1) {
+        #pragma unroll
+        for (uint j = 0; j < step; ++j) part[j] += part[j+step];
+      }
+      parts[panel * 16 + lane] = part[0];
+    }
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  if (subgroup == 0 && col < n) {
+    float total = 0.0f;
+    for (uint panel = 0; panel < panels; ++panel) total += parts[panel*16 + lane];
+    if (f32_out) ((global float *)out)[row*n+col] = rbf(total);
+    else ((global ushort *)out)[row*n+col] = to_bf(rbf(total));
+  }
+}
+
 // Two prefill rows use the same packed BF16 weight pair and preserve each row's reduction order.
 KERNEL(64) void fn_ultra_dense_pair(global const ushort *x, global const uint *w, global uchar *out,
                                     uint k, uint n, uint f32_out) {

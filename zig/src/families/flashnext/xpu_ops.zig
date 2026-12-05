@@ -37,6 +37,7 @@ pub fn linearBf16(d: *Dev, q: Projection, x: *anyopaque, y: *anyopaque, rows: us
     const n_i: i32 = @intCast(q.n);
     const r_i: i32 = @intCast(rows);
     if (d.tfq) |kernels| {
+        if (rows <= 4 and q.k >= 512 and q.k <= 8192 and q.k % 64 == 0) return d.launch(kernels.dense_panels, .{ .x = @intCast((q.n + 15) / 16), .y = @intCast(rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 0) });
         if (rows >= 32 and rows % 4 == 0) return d.launch(kernels.dense_quad, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(rows / 4) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 0) });
         const pair = rows >= 32 and rows % 2 == 0;
         return d.launch(if (pair) kernels.dense_pair else kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(if (pair) rows / 2 else rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 0) });
@@ -60,6 +61,7 @@ pub fn linearF32(d: *Dev, q: Projection, x: *anyopaque, y: *anyopaque, rows: usi
     const n_i: i32 = @intCast(q.n);
     const r_i: i32 = @intCast(rows);
     if (d.tfq) |kernels| {
+        if (rows <= 4 and q.k >= 512 and q.k <= 8192 and q.k % 64 == 0) return d.launch(kernels.dense_panels, .{ .x = @intCast((q.n + 15) / 16), .y = @intCast(rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 1) });
         if (rows >= 32 and rows % 4 == 0) return d.launch(kernels.dense_quad, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(rows / 4) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 1) });
         const pair = rows >= 32 and rows % 2 == 0;
         return d.launch(if (pair) kernels.dense_pair else kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(if (pair) rows / 2 else rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 1) });

@@ -24,7 +24,7 @@ const Descriptor = extern struct {
 };
 
 pub const Weights = struct { data: *anyopaque, table: *anyopaque };
-pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, dense_pair: ze.H, dense_quad: ze.H, hc_down: ze.H, hc_upmix: ze.H };
+pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, dense_panels: ze.H, dense_pair: ze.H, dense_quad: ze.H, hc_down: ze.H, hc_upmix: ze.H };
 pub const Scratch = struct {
     codes: *anyopaque,
     partials: *anyopaque,

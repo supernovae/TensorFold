@@ -257,6 +257,7 @@ pub const Dev = struct {
                 .dense = try d.loadK(m, "fn_ultra_dense", 64),
                 .dense_pair = try d.loadK(m, "fn_ultra_dense_pair", 64),
                 .dense_quad = try d.loadK(m, "fn_ultra_dense_quad", 64),
+                .dense_panels = try d.loadK(m, "fn_ultra_dense_panels", 256),
                 .hc_down = try d.loadK(m, "fn_ultra_hc_down", 64),
                 .hc_upmix = try d.loadK(m, "fn_ultra_hc_upmix", 64),
                 .prepare = try d.loadK(tm, "tfq6_slot_prepare", 128),
