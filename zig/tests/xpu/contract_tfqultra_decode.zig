@@ -109,7 +109,10 @@ pub const Projection = struct {
         }
         return .{ .gate = ptrs[0], .up = ptrs[1], .down = ptrs[2] };
     }
-    pub fn prepare(self: *Projection, s: spec.Shape, fill: gates.Fill, seed: u64) !bool {
+    pub fn prepare(self: *Projection, shape: spec.Shape, fill: gates.Fill, seed: u64) !bool {
+        // The shared launch has four rows. Plant nonfinite scales within those rows.
+        var s = shape;
+        if (self.shared and fill == .nonfinite) s.rows = 4;
         if (self.shared and s.rows != 4) return false;
         if (s.rows == 0 or s.rows > 8 or s.n != (if (self.role == .down) @as(usize, 2048) else 512) or s.k * s.n != 2048 * 512) return false;
         self.rig.reset();
