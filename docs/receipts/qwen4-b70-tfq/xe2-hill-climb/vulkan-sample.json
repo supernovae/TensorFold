@@ -1,0 +1,25 @@
+{
+  "workload": "Micro Numbers, same text and pinned prompt hash, 24 greedy tokens, single GPU",
+  "input_sha256": "7430df37e05b6e5748bb74ebb83d4699fe604ea39771b007ae20d312e133f4a4",
+  "native": [
+    {
+      "tokens": 24,
+      "prompt_tokens": 327,
+      "decode_tps": 31.15852943961569,
+      "ttft_s": 1.5017821450019255,
+      "token_sha256": "f8787452b40cebc0efd68309643565d299241b4c586d156846aa797f56b96530"
+    }
+  ],
+  "vulkan": [
+    {
+      "prompt_tokens": 327,
+      "tokens": 24,
+      "prefill_s": 71.57279,
+      "decode_s": 6.47304,
+      "decode_tps": 3.7,
+      "request_wall_s": 78.08427377097541,
+      "token_sha256": "f8787452b40cebc0efd68309643565d299241b4c586d156846aa797f56b96530"
+    }
+  ],
+  "matching_token_hashes": true
+}
