@@ -24,7 +24,7 @@ Ready-buffer reductions used 80 operations per sample and seven samples. The TP=
 
 The target has 30 Gated DeltaNet layers and 10 sparse-attention layers. Routed expert parallelism already assigns 128 whole experts to each TP=2 rank and 64 to each TP=4 rank. The shared expert is tensor-sharded. At TP=4 each KV head appears on two ranks. Residual mixing and the original sparse indexer repeat on each rank. The 19.07 GiB Engram table is file-backed host memory. A batch of 16 looked-up BF16 rows send 64 KiB to each rank. The original five-layer drafter runs on rank zero, with target taps after layers 19, 23, 27, 31 and 35.
 
-The table uses ten warm verification windows and device timestamps. Host enqueue spans overlap device execution. The difference between the GPU command span and timed kernels includes dependency waits. The rows should not be summed as independent wall-clock intervals.
+VTune 2026.7 rejected both `gpu-hotspots` and `xpu-offload` on this Threadripper host as an unsupported microarchitecture. The table uses ten warmed submissions per stage and rank and Level Zero device timestamps. Host enqueue spans overlap device execution. The difference between the GPU command span and timed kernels includes dependency waits. The rows should not be summed as independent wall-clock intervals.
 
 | Stage, rank zero medians | TP=2 | TP=4 |
 | --- | ---: | ---: |
