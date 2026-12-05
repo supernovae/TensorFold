@@ -127,7 +127,7 @@ test "environment: range, enum, whitespace and native prompt geometry refusals a
         .{ "XPU_TP", "3" },                                       .{ "XPU_TP", " 4" },
         .{ "XPU_CTX", "0" },                                      .{ "XPU_CTX", "262145" },
         .{ "XPU_CHUNK", "0" },                                    .{ "XPU_CHUNK", "2049" },
-        .{ "XPU_CHUNK_SOLO", "0" },                               .{ "XPU_CHUNK_SOLO", "2049" },
+        .{ "XPU_CHUNK_SOLO", "0" },                               .{ "XPU_CHUNK_SOLO", "4097" },
         .{ "XPU_MTP_DEPTH", "0" },                                .{ "XPU_MTP_DEPTH", "16" },
         .{ "XPU_DEVICE_ID", "0" },                                .{ "XPU_DEVICE_ID", "0xzz" },
         .{ "TF_SLIDE_POCKET_KEY", "AUTO" },                       .{ "TF_DRAMA_PREFILL_ROWS", "4096x" },

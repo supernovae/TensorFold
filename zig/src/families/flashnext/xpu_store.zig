@@ -38,6 +38,7 @@ pub const max_verify_rows: usize = 32;
 pub const chunk_rows: usize = 64;
 pub const default_solo_rows: usize = 2048;
 pub const max_chunk_rows: usize = 2048;
+pub const max_qwen4_solo_rows: usize = 4096;
 pub const attn_tile_rows: usize = 64;
 
 pub const Tensor = core.safetensors.Tensor;
@@ -151,6 +152,7 @@ pub const Kernels = struct {
     shift_window: ze.H,
     gdn_front: ze.H,
     gdn_rows: ze.H,
+    gdn_rows_prefill: ?ze.H,
     gdn_norm: ze.H,
     attn_prep: ze.H,
     qsa_pool: ze.H,
@@ -214,6 +216,7 @@ pub const Dev = struct {
             .shift_window = try d.loadK(m, "fn_shift_window", 256),
             .gdn_front = try d.loadK(m, "fn_gdn_front", 256),
             .gdn_rows = try d.loadK(m, "fn_gdn_rows", 16),
+            .gdn_rows_prefill = if (model.fp8) try d.loadK(m, "fn_gdn_rows_prefill", 16) else null,
             .gdn_norm = try d.loadK(m, "fn_gdn_norm", 128),
             .attn_prep = try d.loadK(m, "fn_attn_prep", 256),
             .qsa_pool = try d.loadK(m, "fn_qsa_pool", 128),
