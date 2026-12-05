@@ -202,7 +202,69 @@ pub fn resolve(comptime Table: type, lib: *std.DynLib) Error!Table {
 }
 
 /// The loader, a context and the first device whose PCI id is `device_id`.
+pub const Audit = struct {
+    pub const capacity = 2048;
+    pub const Kind = enum { other, gdn, qsa, attention, moe, mix, head, copy, collective, draft, draft_attention, draft_head, rollback, ple };
+    pub const Stage = enum { solo, shared, keep, draft, draft_shared, keep_shared };
+    enabled: bool = false,
+    used: usize = 0,
+    start: u64 = 0,
+    events: [capacity]H,
+    kind: [capacity]Kind = undefined,
+    host_dispatch: u64 = 0,
+    host_ple: u64 = 0,
+    host_readback: u64 = 0,
+    selector: u64 = 0,
+    counter: [6]usize = @splat(0),
+
+    pub fn now() u64 {
+        var t: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &t);
+        return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+    }
+
+    pub fn begin(a: *Audit) void {
+        a.host_dispatch = 0;
+        a.host_ple = 0;
+        a.host_readback = 0;
+        a.selector = 0;
+        a.start = now();
+        a.enabled = true;
+    }
+
+    pub fn event(a: *Audit, kind: Kind) H {
+        if (!a.enabled or a.used == capacity) return null;
+        a.kind[a.used] = kind;
+        defer a.used += 1;
+        return a.events[a.used];
+    }
+
+    pub fn report(a: *Audit, g: *Gpu, stage: Stage, rank: usize, streams: usize, rows: usize, wall: u64) void {
+        a.enabled = false;
+        var sums: [std.enums.values(Kind).len]f64 = @splat(0);
+        var first: u64 = std.math.maxInt(u64);
+        var last: u64 = 0;
+        var missing: usize = 0;
+        for (a.events[0..a.used], a.kind[0..a.used]) |e, kind| {
+            var ts: KernelTimestampResult = .{};
+            if (g.api.zeEventQueryKernelTimestamp(e, &ts) == 0 and ts.global_end >= ts.global_start) {
+                sums[@backingInt(kind)] += @floatFromInt(ts.global_end - ts.global_start);
+                first = @min(first, ts.global_start);
+                last = @max(last, ts.global_end);
+            } else missing += 1;
+            _ = g.api.zeEventHostReset(e);
+        }
+        const unit = 1000.0 / @as(f64, @floatFromInt(g.props.timerResolution));
+        const span: f64 = @floatFromInt(last -| first);
+        std.debug.print("TPAUDIT stage={s} rank={d} streams={d} rows={d} wall_ns={d} span_ms={d:.4} events={d} missing={d} host_dispatch_ns={d} host_ple_ns={d} head_fence_ns={d} selector_ns={d}", .{ @tagName(stage), rank, streams, rows, wall, span * unit, a.used, missing, a.host_dispatch, a.host_ple, a.host_readback, a.selector });
+        for (sums, std.enums.values(Kind)) |ticks, kind| std.debug.print(" {s}_ms={d:.4}", .{ @tagName(kind), ticks * unit });
+        std.debug.print("\n", .{});
+        a.used = 0;
+    }
+};
+
 pub const Gpu = struct {
+    audit: ?*Audit = null,
     lib: std.DynLib,
     api: Api,
     driver: H,

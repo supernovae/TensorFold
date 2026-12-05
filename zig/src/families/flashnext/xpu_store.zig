@@ -179,6 +179,7 @@ pub const Kernels = struct {
 };
 
 pub const Dev = struct {
+    audit_kind: ze.Audit.Kind = .other,
     model: geometry.Shape,
     g: ze.Gpu,
     list: ze.H,
@@ -335,12 +336,19 @@ pub const Dev = struct {
 
     pub fn copy(d: *Dev, dst: *anyopaque, src: *const anyopaque, bytes: usize) !void {
         if (bytes == 0) return;
-        try ze.check(d.g.api.zeCommandListAppendMemoryCopy(d.list, dst, src, bytes, null, 0, null));
+        const clock = if (d.g.audit) |a| if (a.enabled) ze.Audit.now() else 0 else 0;
+        const ev = if (d.g.audit) |a| a.event(.copy) else null;
+        try ze.check(d.g.api.zeCommandListAppendMemoryCopy(d.list, dst, src, bytes, ev, 0, null));
+        if (clock != 0) d.g.audit.?.host_dispatch += ze.Audit.now() - clock;
     }
 
     pub fn launch(d: *Dev, k: ze.H, groups: ze.GroupCount, args: anytype) !void {
+        const clock = if (d.g.audit) |a| if (a.enabled) ze.Audit.now() else 0 else 0;
         inline for (args, 0..) |v, i| try d.g.arg(k, @intCast(i), v);
-        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, null, 0, null));
+        const kind: ze.Audit.Kind = if (k == d.k.qsa_scores or k == d.k.qsa_select or k == d.k.qsa_pool) .qsa else if (k == d.k.logits_part or k == d.k.logits_best) .head else d.audit_kind;
+        const ev = if (d.g.audit) |a| a.event(kind) else null;
+        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, ev, 0, null));
+        if (clock != 0) d.g.audit.?.host_dispatch += ze.Audit.now() - clock;
     }
 };
 

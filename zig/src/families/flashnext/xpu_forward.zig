@@ -156,9 +156,33 @@ pub const Runner = struct {
         return r;
     }
 
+    pub fn enableAudit(r: *Runner) !void {
+        for (r.devs[0..r.tp], r.gpus[0..r.tp]) |*d, *g| {
+            const a = try r.gpa.create(ze.Audit);
+            a.* = .{ .events = try d.g.events(ze.Audit.capacity) };
+            d.g.audit = a;
+            g.audit = a;
+        }
+    }
+
+    pub fn auditBegin(r: *Runner, stage: ze.Audit.Stage, pos: usize) bool {
+        const a = r.gpus[0].audit orelse return false;
+        if (pos < 16396 or a.counter[@backingInt(stage)] >= 10) return false;
+        a.counter[@backingInt(stage)] += 1;
+        for (r.gpus[0..r.tp]) |g| g.audit.?.begin();
+        return true;
+    }
+
+    pub fn auditEnd(r: *Runner, stage: ze.Audit.Stage, streams_n: usize, rows: usize) void {
+        for (r.devs[0..r.tp]) |*d| d.sync() catch {};
+        const wall = ze.Audit.now() - r.gpus[0].audit.?.start;
+        for (r.devs[0..r.tp], 0..) |*d, rk| d.g.audit.?.report(&d.g, stage, rk, streams_n, rows, wall);
+    }
+
     pub fn deinit(r: *Runner) void {
         r.syncAll() catch {};
         r.ngram.deinit();
+        for (r.devs[0..r.tp]) |d| if (d.g.audit) |a| r.gpa.destroy(a);
         if (r.draft_ids.len > 0) r.gpa.free(r.draft_ids);
         for (0..r.tp) |rk| r.gpus[rk] = r.devs[rk].g;
         ze.Gpu.closePeers(r.gpus[0..r.tp]);
@@ -249,7 +273,11 @@ pub const Runner = struct {
         }
 
         // Gather Layer 1 PLE n-gram embeddings from host RAM while GPUs execute Layer 0!
+        const ple_clock = ze.Audit.now();
         try r.ngram.rows(&s.history, ids, r.host_ple[0 .. rows * r.shp.model.hidden]);
+        if (r.gpus[0].audit) |a| if (a.enabled) {
+            a.host_ple += ze.Audit.now() - ple_clock;
+        };
         for (0..r.tp) |rk| {
             try r.devs[rk].copy(r.acts[rk].ple_emb, r.host_ple.ptr, rows * r.shp.model.hidden * 2);
             try r.pleRank(rk, &r.weights[rk].layers[1], &s.ranks[rk], rows, inplace);
@@ -342,7 +370,11 @@ pub const Runner = struct {
                 a0.part_v.?, a0.part_i.?, a0.part_s.?, a0.out_tok.?, a0.out_best.?,
             });
             try d0.copy(r.host_tok.ptr, a0.out_tok.?, l_rows * 4);
+            const fence = ze.Audit.now();
             try d0.sync();
+            if (d0.g.audit) |a| if (a.enabled) {
+                a.host_readback += ze.Audit.now() - fence;
+            };
             r.last_rows = @intCast(l_rows);
         } else {
             try r.syncAll();
@@ -376,6 +408,9 @@ pub const Runner = struct {
             const a = &r.acts[rk];
             const rs = &s.ranks[rk];
 
+            const prev_kind = d.audit_kind;
+            d.audit_kind = .rollback;
+            defer d.audit_kind = prev_kind;
             // Advance Layer 1 PLE dilated conv window by `k` rows
             try d.launch(d.k.shift_window, .{ .x = (r.shp.model.wide() + 255) / 256 }, .{
                 rs.ple_tail, rs.saved_ple_nrow, @as(i64, @intCast(r.shp.model.wide())), k_i, @as(i32, @intCast(ple_tail_n)), @as(i32, @intCast(r.shp.model.wide())),

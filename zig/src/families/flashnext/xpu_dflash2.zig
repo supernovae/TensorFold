@@ -372,7 +372,9 @@ pub const Draft = struct {
         try self.rotate(b.kv, l.k_norm, b.qr, rows, 2, true, index);
         try dense(d, l.v, b.conv, b.kv, rows);
         try self.cacheValue(rows, index);
+        d.audit_kind = .draft_attention;
         try d.launch(self.k.attn, .{ .x = @intCast(rows), .y = 16 }, .{ b.qr, b.rings, b.positions, b.attn, @as(i32, @intCast(index)) });
+        d.audit_kind = .draft;
         try dense(d, l.o, b.attn, b.hidden, rows);
         try self.conv(b.hidden, l.attn_base, b.x, rows, 1);
         try self.rms(b.x, l.post_norm, b.norm, rows);
@@ -387,6 +389,20 @@ pub const Draft = struct {
 
     pub fn propose(self: *Draft, requests: []const Request) !void {
         if (requests.len == 0) return;
+        const a = self.d.g.audit;
+        const stage: ze.Audit.Stage = if (requests.len == 1) .draft else .draft_shared;
+        const audit = if (a) |p| (requests.len == 1 or requests.len == 4) and requests[0].start >= 16396 and p.counter[@backingInt(stage)] < 10 else false;
+        if (audit) {
+            a.?.counter[@backingInt(stage)] += 1;
+            a.?.begin();
+        }
+        const prev_kind = self.d.audit_kind;
+        self.d.audit_kind = .draft;
+        defer self.d.audit_kind = prev_kind;
+        defer if (audit) {
+            self.d.sync() catch {};
+            a.?.report(&self.d.g, stage, 0, requests.len, requests.len * block, ze.Audit.now() - a.?.start);
+        };
         if (requests.len > max_streams) return error.TooManyDraftStreams;
         const rows = requests.len * block;
         for (requests, 0..) |r, i| {
@@ -408,12 +424,19 @@ pub const Draft = struct {
         for (&self.layers, 0..) |*l, i| try self.forwardLayer(l, i, rows);
         try self.rms(b.x, self.norm_out, b.norm, rows);
         try dense(d, self.selector, b.norm, b.selector, rows);
+        d.audit_kind = .draft_head;
         try dense(d, self.head, b.norm, b.logits, rows);
         try d.launch(self.k.top, .{ .x = @intCast(rows), .y = tiles }, .{ b.logits, @as(i32, vocab), b.values, b.indices });
         try d.copy(&self.host.values, b.values, rows * tiles * top * 4);
         try d.copy(&self.host.indices, b.indices, rows * tiles * top * 4);
         try d.copy(&self.host.selector, b.selector, rows * rank * 2);
+        const fence = if (audit) ze.Audit.now() else 0;
         try d.sync();
+        const selection_start = if (audit) ze.Audit.now() else 0;
+        if (audit) a.?.host_readback = selection_start - fence;
+        defer if (audit) {
+            a.?.selector = ze.Audit.now() - selection_start;
+        };
         for (requests, 0..) |r, i| {
             var parent = r.pending;
             for (r.out, 1..) |*p, depth| {
@@ -450,6 +473,7 @@ pub const Draft = struct {
         try d.launch(self.k.attn, .{ .x = shape.len, .y = 16 }, .{
             self.b.qr, self.b.rings, self.b.positions, self.b.attn, @as(i32, 0),
         });
+        d.audit_kind = .draft;
         const out: [*]u16 = @ptrCast(@alignCast(try d.g.hostAlloc(shape.len * width * 2)));
         defer d.g.free(out);
         try d.copy(out, self.b.attn, shape.len * width * 2);

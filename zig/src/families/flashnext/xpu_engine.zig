@@ -49,6 +49,7 @@ pub const Engine = struct {
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
     m: struct { pos: u32 = 0 } = .{},
+    audit_shared: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, o: Options) !*Engine {
         const t0 = nowSec();
@@ -57,6 +58,7 @@ pub const Engine = struct {
         const cap_in = @max(@as(usize, o.busy_rows), @as(usize, o.solo_rows));
         const runner = try fwd.Runner.initTp(gpa, io, dir, o.context, o.tp, o.mtp, cap_in);
         errdefer runner.deinit();
+        if (try @import("sys").environment.read(bool, "XPU_TP_AUDIT", false)) try runner.enableAudit();
         const drafter = if (o.drafter) |path|
             try dflash2.Draft.init(gpa, io, &runner.devs[0], runner.weights[0].embed.w, dir, path)
         else
@@ -165,6 +167,9 @@ pub const Engine = struct {
     }
 
     pub fn verifyRows(e: *Engine, ids: []const u32) !void {
+        e.audit_shared = false;
+        const audit = e.r.auditBegin(.solo, e.r.cur.pos);
+        defer if (audit) e.r.auditEnd(.solo, 1, ids.len);
         try e.forwardWithTaps(ids, false, .all);
         if (e.dflash) |d| try d.saveWindow(e.r.cur.slot, ids.len, 0, ids.len);
     }
@@ -178,6 +183,9 @@ pub const Engine = struct {
             total += tokens.len;
         }
         if (total == 0 or total > ld.max_verify_rows) return error.WindowTooWide;
+        e.audit_shared = slots_in.len == 4;
+        const audit = e.audit_shared and e.r.auditBegin(.shared, sqs[0].pos);
+        defer if (audit) e.r.auditEnd(.shared, slots_in.len, total);
         {
             if (e.dflash) |d| e.r.tap_capture = d.capture(total);
             defer e.r.tap_capture = null;
@@ -196,6 +204,9 @@ pub const Engine = struct {
         const seq = e.r.cur;
         const pos = seq.win_pos0;
         const open = seq.win_open;
+        const stage: @import("ze").Audit.Stage = if (e.audit_shared) .keep_shared else .keep;
+        const audit = open and e.r.auditBegin(stage, pos);
+        defer if (audit) e.r.auditEnd(stage, 1, c);
         try e.r.keepRows(c);
         if (open) if (e.dflash) |d| try d.absorbWindow(seq.slot, pos, c);
         e.m.pos = seq.pos;
