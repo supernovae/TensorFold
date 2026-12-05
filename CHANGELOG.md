@@ -51,6 +51,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 - The B70 contract checks Qwen sparse attention selection order, counts and flags against a host oracle. (#6425).
 
+- The Qwen4 FP8 Xe2 prefill path uses two Gated DeltaNet value tiles per workgroup. (#6433).
+
 - Release notes for 1.3.10 in docs/releases/1.3.10.md (#6384).
 
 ## 1.3.10
