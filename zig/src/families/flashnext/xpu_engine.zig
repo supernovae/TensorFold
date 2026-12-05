@@ -1,5 +1,6 @@
 //! Qwen3.8 Flash Next (qwen4_exp) XPU Engine adapter for `native/xpu_lane.zig` and standalone `xpu-flashnext`.
 const std = @import("std");
+pub const dflash2 = @import("xpu_dflash2.zig");
 pub const ple = @import("xpu_ple.zig");
 pub const ld = @import("xpu_load.zig");
 pub const fwd = @import("xpu_forward.zig");
@@ -23,6 +24,7 @@ pub const Options = struct {
     context: usize = 16384,
     tp: usize = 4,
     mtp: bool = true,
+    drafter: ?[]const u8 = null,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -32,6 +34,7 @@ pub const Options = struct {
 pub const Engine = struct {
     pub const Sequence = fwd.Seq;
     pub const Snapshot = fwd.Snap;
+    pub const DFlash = dflash2;
 
     gpa: std.mem.Allocator,
     r: *fwd.Runner,
@@ -42,6 +45,7 @@ pub const Engine = struct {
     mtp_conf: f64,
     load_seconds: f64,
     head: ?u8 = null,
+    dflash: ?*dflash2.Draft = null,
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
     m: struct { pos: u32 = 0 } = .{},
@@ -52,6 +56,13 @@ pub const Engine = struct {
         errdefer gpa.destroy(e);
         const cap_in = @max(@as(usize, o.busy_rows), @as(usize, o.solo_rows));
         const runner = try fwd.Runner.initTp(gpa, io, dir, o.context, o.tp, o.mtp, cap_in);
+        errdefer runner.deinit();
+        const drafter = if (o.drafter) |path|
+            try dflash2.Draft.init(gpa, io, &runner.devs[0], runner.weights[0].embed.w, dir, path)
+        else
+            null;
+        errdefer if (drafter) |d| d.deinit();
+
         e.* = .{
             .gpa = gpa,
             .r = runner,
@@ -61,7 +72,8 @@ pub const Engine = struct {
             .mtp_drafts = @min(@max(o.mtp_drafts, 1), 15),
             .mtp_conf = o.mtp_conf,
             .load_seconds = nowSec() - t0,
-            .head = if (runner.has_mtp) 1 else null,
+            .head = if (runner.has_mtp or drafter != null) 1 else null,
+            .dflash = drafter,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -72,13 +84,14 @@ pub const Engine = struct {
     }
 
     pub fn maxDrafts(e: *const Engine) u32 {
-        return e.mtp_drafts;
+        return if (e.dflash != null) dflash2.block - 1 else e.mtp_drafts;
     }
 
     pub fn deinit(e: *Engine) void {
         const gpa = e.gpa;
         e.r.own = e.own;
         e.r.cur = &e.r.own;
+        if (e.dflash) |d| d.deinit();
         e.r.deinit();
         gpa.destroy(e);
     }
@@ -124,6 +137,7 @@ pub const Engine = struct {
 
     pub fn reset(e: *Engine) !void {
         try e.r.resetSeq(e.r.cur);
+        if (e.dflash) |d| d.reset(e.r.cur.slot);
         e.m.pos = 0;
     }
 
@@ -137,24 +151,54 @@ pub const Engine = struct {
     }
 
     pub fn stepRow(e: *Engine, token: u32) !void {
-        try e.r.forwardPass(&.{token}, true, .last, null);
-        e.m.pos = e.r.cur.pos;
+        const r = e.r;
+        const pos = r.cur.pos;
+        try e.forwardWithTaps(&.{token}, true, .last);
+        if (e.dflash) |d| try d.absorbCapture(r.cur.slot, 1, 0, pos, 1);
+        e.m.pos = r.cur.pos;
+    }
+
+    fn forwardWithTaps(e: *Engine, ids: []const u32, inplace: bool, mode: fwd.LogitsMode) !void {
+        if (e.dflash) |d| e.r.tap_capture = d.capture(ids.len);
+        defer e.r.tap_capture = null;
+        try e.r.forwardPass(ids, inplace, mode, null);
     }
 
     pub fn verifyRows(e: *Engine, ids: []const u32) !void {
-        try e.r.forwardPass(ids, false, .all, null);
+        try e.forwardWithTaps(ids, false, .all);
+        if (e.dflash) |d| try d.saveWindow(e.r.cur.slot, ids.len, 0, ids.len);
     }
 
     pub fn verifyMulti(e: *Engine, slots_in: []const u32, wins: []const []const u32) !void {
         var sqs: [8]*Sequence = undefined;
-        if (slots_in.len > sqs.len) return error.WindowTooWide;
-        for (slots_in, 0..) |sl, i| sqs[i] = e.seqs[sl] orelse return error.UnknownStream;
-        try e.r.verifyMulti(sqs[0..slots_in.len], wins);
+        if (slots_in.len > sqs.len or slots_in.len != wins.len) return error.WindowTooWide;
+        var total: usize = 0;
+        for (slots_in, wins, 0..) |sl, tokens, i| {
+            sqs[i] = e.seqs[sl] orelse return error.UnknownStream;
+            total += tokens.len;
+        }
+        if (total == 0 or total > ld.max_verify_rows) return error.WindowTooWide;
+        {
+            if (e.dflash) |d| e.r.tap_capture = d.capture(total);
+            defer e.r.tap_capture = null;
+            try e.r.verifyMulti(sqs[0..slots_in.len], wins);
+        }
+        if (e.dflash) |d| {
+            var first: usize = 0;
+            for (slots_in, wins) |slot, ids| {
+                try d.saveWindow(slot, total, first, ids.len);
+                first += ids.len;
+            }
+        }
     }
 
     pub fn keepRows(e: *Engine, c: u32) !void {
+        const seq = e.r.cur;
+        const pos = seq.win_pos0;
+        const open = seq.win_open;
         try e.r.keepRows(c);
-        e.m.pos = e.r.cur.pos;
+        if (open) if (e.dflash) |d| try d.absorbWindow(seq.slot, pos, c);
+        e.m.pos = seq.pos;
     }
 
     pub fn argmax(e: *Engine) !u32 {
@@ -202,7 +246,10 @@ pub const Engine = struct {
         while (t < to) {
             const n = @min(step, to - t);
             const last = (t + n == prompt.len);
-            try e.r.forwardPass(prompt[t .. t + n], true, if (last) .last else .none, save_dsts);
+            if (e.dflash) |d| {
+                try e.forwardWithTaps(prompt[t .. t + n], true, if (last) .last else .none);
+                try d.absorbCapture(e.r.cur.slot, n, 0, t, n);
+            } else try e.r.forwardPass(prompt[t .. t + n], true, if (last) .last else .none, save_dsts);
             e.m.pos = e.r.cur.pos;
             const absorb = if (last) n - 1 else n;
             if (absorb > 0 and e.r.has_mtp) {
@@ -276,20 +323,25 @@ pub const Engine = struct {
     }
 
     pub fn snapBytes(e: *const Engine, at: u32) u64 {
-        return e.r.snapBytes(at);
+        return e.r.snapBytes(at) + (if (e.dflash != null) @as(u64, dflash2.cache_bytes) else 0);
     }
 
     pub fn snapSave(e: *Engine, at: u32) !*Snapshot {
         e.r.cur.pos = e.m.pos;
-        return e.r.snapSave(at);
+        const snap = try e.r.snapSave(at);
+        errdefer e.r.snapDrop(snap);
+        if (e.dflash) |d| snap.draft_ring = (try d.save(e.r.cur.slot, at)).ring;
+        return snap;
     }
 
     pub fn snapRestore(e: *Engine, sn: *const Snapshot) !void {
+        if (e.dflash) |d| try d.restore(e.r.cur.slot, sn.at, .{ .ring = sn.draft_ring orelse return error.MissingDraftSnapshot });
         try e.r.snapRestore(sn);
         e.m.pos = e.r.cur.pos;
     }
 
     pub fn snapDrop(e: *Engine, sn: *Snapshot) void {
+        if (e.dflash) |d| if (sn.draft_ring) |ring| d.drop(.{ .ring = ring });
         e.r.snapDrop(sn);
     }
 
@@ -313,6 +365,16 @@ pub const Engine = struct {
                 rv.* = @as(f64, @floatFromInt(nowNs() - t0)) / 1e6;
             }
             out.* = median(&runs);
+        }
+        if (e.dflash) |draft| {
+            var proposals: [dflash2.block - 1]u32 = undefined;
+            for (&runs) |*rv| {
+                const t0 = nowNs();
+                try draft.propose(&.{.{ .slot = e.r.cur.slot, .pending = ids[0], .start = e.m.pos, .out = &proposals }});
+                rv.* = @as(f64, @floatFromInt(nowNs() - t0)) / 1e6;
+            }
+            try e.reset();
+            return median(&runs);
         }
         var d: [1]u32 = undefined;
         _ = try e.draftFirst(ids[0], 1, &d);

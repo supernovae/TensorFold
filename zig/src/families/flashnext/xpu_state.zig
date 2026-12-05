@@ -61,6 +61,7 @@ pub const Seq = struct {
 /// Prompt-cache snapshot at prompt position `at`.
 pub const Snap = struct {
     at: u32,
+    draft_ring: ?*anyopaque = null,
     history: [2]i64,
     conv: [max_tp][linear_n]*anyopaque = undefined,
     state: [max_tp][linear_n]*anyopaque = undefined,
