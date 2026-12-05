@@ -36,7 +36,10 @@ pub fn linearBf16(d: *Dev, q: Projection, x: *anyopaque, y: *anyopaque, rows: us
     const k_i: i32 = @intCast(q.k);
     const n_i: i32 = @intCast(q.n);
     const r_i: i32 = @intCast(rows);
-    if (d.tfq) |kernels| return d.launch(kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 0) });
+    if (d.tfq) |kernels| {
+        const pair = rows >= 32 and rows % 2 == 0;
+        return d.launch(if (pair) kernels.dense_pair else kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(if (pair) rows / 2 else rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 0) });
+    }
     const groups = q.k / 32;
     const split4 = (groups >= 16) and ((groups & 3) == 0);
     const nb_total = (q.n + 15) / 16;
@@ -55,7 +58,10 @@ pub fn linearF32(d: *Dev, q: Projection, x: *anyopaque, y: *anyopaque, rows: usi
     const k_i: i32 = @intCast(q.k);
     const n_i: i32 = @intCast(q.n);
     const r_i: i32 = @intCast(rows);
-    if (d.tfq) |kernels| return d.launch(kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 1) });
+    if (d.tfq) |kernels| {
+        const pair = rows >= 32 and rows % 2 == 0;
+        return d.launch(if (pair) kernels.dense_pair else kernels.dense, .{ .x = @intCast((q.n + 63) / 64), .y = @intCast(if (pair) rows / 2 else rows) }, .{ x, q.w.?, y, k_i, n_i, @as(u32, 1) });
+    }
     const groups = q.k / 32;
     const split4 = (groups >= 16) and ((groups & 3) == 0);
     const nb_total = (q.n + 15) / 16;
