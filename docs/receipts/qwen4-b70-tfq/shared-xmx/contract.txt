@@ -1,0 +1,1 @@
+SUMMARY bmg-g31 0xe223 40 kernels: 40 pass gates 1-4, 0 fail, 0 known findings; 27 controls: 27 red as planted, 0 missed; 0 limit problems; gates 12040 ms, limits 0 ms
