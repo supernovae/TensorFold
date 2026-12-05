@@ -82,7 +82,7 @@ last two hold the families with only a Metal, HIP or scoring backend.
 | 31. Stream-tile prefetch | ? | failed H[#1603] | ? | ? | ? |
 | 32. Filled-item prompt grid | ? | failed H[#1603] | ? | ? | ? |
 | 33. Dependent launches | ? | ? | done¹ [#3652] | ? | ? |
-| 34. Rows together | ? | ? (oQ4e dense is 5–8 bits) | no (no HIP) | no (no HIP) | failed H[#3305] |
+| 34. Rows together | ? | ? (oQ4e dense is 5–8 bits) · [B70 TFQ paired prefill](receipts/qwen4-b70-tfq/dense-prefill/README.md) | no (no HIP) | no (no HIP) | failed H[#3305] |
 | 35. FP8 KV prefill waits | failed C[#3741] | ? | ? | ? | ? |
 | 36. Qwen normalization and head | failed C[#3741] | ? | ? | ? | ? |
 | 37. Text metadata uploads | failed C[#3741] | ? | ? | ? | ? |
