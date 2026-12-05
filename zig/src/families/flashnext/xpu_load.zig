@@ -308,7 +308,7 @@ fn packRouterTiles(gpa: std.mem.Allocator, d: *Dev, router_host: []const u16) !*
     return d.upload(std.mem.sliceAsBytes(packed_r));
 }
 
-fn loadLayerRank(gpa: std.mem.Allocator, pool: ?*host_pool.Pool, d: *Dev, store: *Store, root: []const u8, linear: bool, with_ple: bool, shp: TpShape, rk: usize) !LayerW {
+fn loadLayerRank(gpa: std.mem.Allocator, pool: ?*host_pool.Pool, d: *Dev, store: *Store, root: []const u8, linear: bool, with_ple: bool, shp: TpShape, rk: usize, sidecar: ?@import("xpu_tfq.zig").Weights) !LayerW {
     var buf: [256]u8 = undefined;
     var pbuf: [256]u8 = undefined;
 
@@ -337,6 +337,7 @@ fn loadLayerRank(gpa: std.mem.Allocator, pool: ?*host_pool.Pool, d: *Dev, store:
     const router_dev = try packRouterTiles(gpa, d, router_host);
 
     var lw: LayerW = .{
+        .tfq = sidecar,
         .linear = linear,
         .with_ple = with_ple,
         .attn_hc = attn_hc,
@@ -453,9 +454,15 @@ fn loadLayerRank(gpa: std.mem.Allocator, pool: ?*host_pool.Pool, d: *Dev, store:
         lw.ple_cw = try d.upload(pconv.bytes);
     }
 
-    if (d.model.format == .tfq) return lw;
+    if (sidecar != null) return lw;
     const first_e = rk * shp.local_e;
-    if (d.model.qwen4()) {
+    if (d.model.format == .tfq) {
+        // The prediction layer stores BF16 experts separately from the target's TFQ sidecars.
+        const expert = try weights.mtpExperts(gpa, d, store, first_e, shp.local_e);
+        lw.routed_gate = expert.gate;
+        lw.routed_up = expert.up;
+        lw.routed_down = expert.down;
+    } else if (d.model.qwen4()) {
         lw.routed_gate = try weights.experts(gpa, d, store, mlp_root, "gate_proj", d.model.expert_width, d.model.hidden, first_e, shp.local_e);
         lw.routed_up = try weights.experts(gpa, d, store, mlp_root, "up_proj", d.model.expert_width, d.model.hidden, first_e, shp.local_e);
         lw.routed_down = try weights.experts(gpa, d, store, mlp_root, "down_proj", d.model.hidden, d.model.expert_width, first_e, shp.local_e);
@@ -537,11 +544,10 @@ pub fn loadAllRanks(gpa: std.mem.Allocator, io: std.Io, pool: ?*host_pool.Pool, 
         var packed_weights: [max_tp]@import("xpu_tfq.zig").Weights = undefined;
         if (model.format == .tfq) try @import("xpu_tfq.zig").load(gpa, io, dir, model.pack, l, devs, packed_weights[0..devs.len]);
         for (devs, 0..) |*d, rk| {
-            out[rk].layers[l] = loadLayerRank(gpa, pool, d, &store, root, linearLayer(l), l == ple_layer, shp, rk) catch |err| {
+            out[rk].layers[l] = loadLayerRank(gpa, pool, d, &store, root, linearLayer(l), l == ple_layer, shp, rk, if (model.format == .tfq) packed_weights[rk] else null) catch |err| {
                 if (model.qwen4()) std.log.err("Qwen4 rank {d}, layer {d}: {s}", .{ rk, l, @errorName(err) });
                 return err;
             };
-            if (model.format == .tfq) out[rk].layers[l].tfq = packed_weights[rk];
         }
         store.release();
     }
@@ -553,7 +559,7 @@ pub fn loadAllRanks(gpa: std.mem.Allocator, io: std.Io, pool: ?*host_pool.Pool, 
     }
     store.release();
 
-    if (want_mtp and store.has("language_model.mtp.pre_fc_norm_embedding.weight")) {
+    if (want_mtp and (model.format == .tfq or store.has("language_model.mtp.pre_fc_norm_embedding.weight"))) {
         const ne = try store.normScale(gpa, try store.hold("language_model.mtp.pre_fc_norm_embedding.weight"));
         defer gpa.free(ne);
         const nh = try store.normScale(gpa, try store.hold("language_model.mtp.pre_fc_norm_hidden.weight"));
@@ -561,15 +567,15 @@ pub fn loadAllRanks(gpa: std.mem.Allocator, io: std.Io, pool: ?*host_pool.Pool, 
         if (ne.len != model.hidden or nh.len != model.wide()) return error.UnexpectedTensor;
 
         for (devs, 0..) |*d, rk| {
-            const sl = shp.draftSlice(rk, draft_ids.len);
+            const sl = shp.draftSlice(rk, if (model.format == .tfq) vocab else draft_ids.len);
             out[rk].mtp = .{
                 .norm_e = try d.upload(std.mem.sliceAsBytes(ne)),
                 .norm_h = try d.upload(std.mem.sliceAsBytes(nh)),
                 .fc_e = try uploadFull(gpa, pool, d, &store, "language_model.mtp.fc_embedding", model.hidden, model.hidden),
                 .fc_h = try uploadFull(gpa, pool, d, &store, "language_model.mtp.fc_hidden", model.hidden, model.hidden),
-                .layer = try loadLayerRank(gpa, pool, d, &store, "language_model.mtp.layers.0", false, false, shp, rk),
+                .layer = try loadLayerRank(gpa, pool, d, &store, "language_model.mtp.layers.0", false, false, shp, rk, null),
                 .mixer = try loadHcW(gpa, pool, d, &store, "language_model.mtp.hyper_connection_mixer", false),
-                .draft = try uploadDraftSliceQ4(gpa, pool, d, &store, draft_ids[sl.lo .. sl.lo + sl.len]),
+                .draft = if (model.format == .tfq) out[rk].head else try uploadDraftSliceQ4(gpa, pool, d, &store, draft_ids[sl.lo .. sl.lo + sl.len]),
                 .draft_lo = sl.lo,
                 .draft_len = sl.len,
             };

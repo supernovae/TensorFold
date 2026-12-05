@@ -132,6 +132,35 @@ pub fn experts(gpa: std.mem.Allocator, d: *store_mod.Dev, store: *store_mod.Stor
     return .{ .w = try d.upload(packed_weights), .s = try d.upload(std.mem.sliceAsBytes(scales)), .n = n, .k = k };
 }
 
+const MtpExperts = struct { gate: Projection, up: Projection, down: Projection };
+
+/// A TFQ checkpoint stores gate and up consecutively inside each BF16 prediction expert.
+pub fn mtpExperts(gpa: std.mem.Allocator, d: *Dev, store: *store_mod.Store, first: usize, count: usize) !MtpExperts {
+    const e: usize = d.model.experts;
+    const h: usize = d.model.hidden;
+    const w: usize = d.model.expert_width;
+    const gate_up = try store.hold("mtp.layers.0.mlp.experts.gate_up_proj");
+    const down = try store.hold("mtp.layers.0.mlp.experts.down_proj");
+    if (!gate_up.is(.bf16, &.{ e, 2 * w, h }) or !down.is(.bf16, &.{ e, h, w })) return error.UnexpectedTensor;
+    const stride = w * h * 2;
+    if (first > e or count == 0 or count > e - first or
+        gate_up.bytes.len != 2 * e * stride or down.bytes.len != e * stride) return error.UnexpectedTensor;
+    const panel = try gpa.alloc(u8, count * stride);
+    defer gpa.free(panel);
+    var parts: [2]Projection = undefined;
+    for (&parts, 0..) |*projection, half| {
+        for (0..count) |i| {
+            const start = (2 * (first + i) + half) * stride;
+            packTiles(2, gate_up.bytes[start..][0..stride], panel[i * stride ..][0..stride], w, h);
+        }
+        projection.* = .{ .w = try d.upload(panel), .n = w, .k = h };
+    }
+    for (0..count) |i| {
+        packTiles(2, down.bytes[(first + i) * stride ..][0..stride], panel[i * stride ..][0..stride], h, w);
+    }
+    return .{ .gate = parts[0], .up = parts[1], .down = .{ .w = try d.upload(panel), .n = h, .k = w } };
+}
+
 test "Xe2 compact tiles retain code bytes, packed pairs and the tail column" {
     var source: [17 * 64]u8 = undefined;
     for (&source, 0..) |*value, i| value.* = @truncate(i * 19 + i / 32);

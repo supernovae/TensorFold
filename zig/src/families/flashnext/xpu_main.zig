@@ -20,7 +20,7 @@ pub fn main(init: std.process.Init) !void {
     try env.checkScope(.xpu, env.Process{});
     const tp: usize = try env.read(u32, "XPU_TP", 4);
     const ctx: usize = try env.read(usize, "XPU_CTX", 16384);
-    const want_mtp: bool = try env.read(bool, "XPU_MTP", true);
+    const want_mtp = try env.read(?bool, "XPU_MTP", null);
     const verify_test: bool = try env.read(bool, "XPU_VERIFY_TEST", false);
     const chunk: u32 = try env.read(u32, "XPU_CHUNK", @intCast(eng.ld.default_solo_rows));
     const mtp_depth: u32 = try env.read(u32, "XPU_MTP_DEPTH", 6);
