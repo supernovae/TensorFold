@@ -278,6 +278,8 @@ pub const valid = [_]Case{
     .{ .name = "XPU_CHUNK_SOLO", .raw = "2048", .n = 2048 },
     .{ .name = "XPU_VERIFY_TEST", .raw = "0", .n = 0 },
     .{ .name = "XPU_VERIFY_TEST", .raw = "1", .n = 1 },
+    .{ .name = "XPU_DFLASH2_ADAPTIVE", .raw = "0", .n = 0 },
+    .{ .name = "XPU_DFLASH2_ADAPTIVE", .raw = "1", .n = 1 },
     .{ .name = "XPU_FLASHNEXT_WARM", .raw = "0", .n = 0 },
     .{ .name = "XPU_FLASHNEXT_WARM", .raw = "1", .n = 1 },
     .{ .name = "XPU_DEVICE_ID", .raw = "0xe223", .n = 0xe223 },

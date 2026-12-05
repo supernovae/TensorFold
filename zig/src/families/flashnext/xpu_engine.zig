@@ -25,6 +25,7 @@ pub const Options = struct {
     tp: usize = 4,
     mtp: bool = true,
     drafter: ?[]const u8 = null,
+    adaptive_draft: bool = false,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -46,6 +47,7 @@ pub const Engine = struct {
     load_seconds: f64,
     head: ?u8 = null,
     dflash: ?*dflash2.Draft = null,
+    adaptive_draft: bool = false,
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
     m: struct { pos: u32 = 0 } = .{},
@@ -74,6 +76,7 @@ pub const Engine = struct {
             .load_seconds = nowSec() - t0,
             .head = if (runner.has_mtp or drafter != null) 1 else null,
             .dflash = drafter,
+            .adaptive_draft = o.adaptive_draft,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -374,7 +377,9 @@ pub const Engine = struct {
                 rv.* = @as(f64, @floatFromInt(nowNs() - t0)) / 1e6;
             }
             try e.reset();
-            return median(&runs);
+            const block_ms = median(&runs);
+            // The fixed-block cost model prices every possible draft step together.
+            return if (e.adaptive_draft) block_ms / (dflash2.block - 1) else block_ms;
         }
         var d: [1]u32 = undefined;
         _ = try e.draftFirst(ids[0], 1, &d);

@@ -166,7 +166,7 @@ pub fn Xpu(comptime S: type) type {
                 .mtp = true,
                 .speculate = true,
                 .speculate_early = false,
-                .plain_guard = !self.externalDraft(),
+                .plain_guard = !self.externalDraft() or (has_dflash and self.e.adaptive_draft),
                 .copy_drafts = !self.externalDraft(),
                 .drafts = if (@hasDecl(S.Engine, "maxDrafts")) S.Engine.maxDrafts(self.e) else max_rows - 1,
                 .draft_probabilities = has_probs and !self.externalDraft(),
