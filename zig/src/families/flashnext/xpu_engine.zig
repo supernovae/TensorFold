@@ -438,6 +438,10 @@ pub const Engine = struct {
     }
 };
 
+test {
+    _ = @import("xpu_dflash2_taps.zig");
+}
+
 test "flashnext xpu: TP={1,2,4} sharding geometry and invalid degree refusal" {
     try std.testing.expectError(error.InvalidTpDegree, ld.TpShape.forTp(0));
     try std.testing.expectError(error.InvalidTpDegree, ld.TpShape.forTp(3));
