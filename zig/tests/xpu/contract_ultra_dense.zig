@@ -100,7 +100,7 @@ pub const Projection = struct {
         if (s.rows == 0 or s.rows > 65 or s.k == 0 or s.k % 64 != 0 or s.n == 0) return false;
         if (s.rows % self.op.rowsPerGroup() != 0) return false;
         switch (self.op) {
-            .panel_bf16, .panel_f32 => if (s.rows > 4 or s.k < 512 or s.k > 8192) return false,
+            .panel_bf16, .panel_f32 => if (s.k < 512 or s.k > 8192) return false,
             .hc_down => if (s.k != wide or (s.n != rank and s.n != rank + 4)) return false,
             .hc_upmix => if (s.k != rank or s.n != hidden) return false,
             else => {},
