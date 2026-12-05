@@ -23,9 +23,10 @@ const Descriptor = extern struct {
 };
 
 pub const Weights = struct { data: *anyopaque, table: *anyopaque };
-pub const Kernels = struct { prepare: ze.H, project: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, hc_down: ze.H, hc_upmix: ze.H };
+pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, hc_down: ze.H, hc_upmix: ze.H };
 pub const Scratch = struct {
     codes: *anyopaque,
+    partials: *anyopaque,
     scales: *anyopaque,
     gate: *anyopaque,
     activation: *anyopaque,
@@ -35,6 +36,7 @@ pub const Scratch = struct {
         const slots = rows * 9;
         return .{
             .codes = try d.allocBuf(slots * 2048),
+            .partials = try d.allocBuf(@as(usize, @min(rows, 4)) * 9 * 8192 * @sizeOf(i32)),
             .scales = try d.allocBuf(slots * 16 * 4),
             .gate = try d.allocBuf(slots * 512 * 4),
             .activation = try d.allocBuf(slots * 512 * 2),
@@ -131,7 +133,15 @@ pub fn forward(d: *Dev, weights: Weights, s: Scratch, picks: *anyopaque, x: *any
         const role: u32 = @intCast(i);
         const input = if (role == 2) s.activation else x;
         try d.launch(k.prepare, .{ .x = if (role == 2) 4 else 16, .y = rows * 9 }, .{ weights.data, weights.table, picks, input, s.codes, s.scales, first, count, role });
-        try d.launch(k.project, .{ .x = if (role == 2) 16 else 4, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.scales, s.gate, s.activation, s.down, first, count, role });
+        const groups: ze.GroupCount = .{ .x = if (role == 2) 16 else 4, .y = rows * 9 };
+        // Decode has few routed slots. Parallelize the 64 independent integer block dots,
+        // then accumulate scaled dots in the serial projection's original FP32 order.
+        if (rows <= 4) {
+            try d.launch(k.dot, .{ .x = 64, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.partials, first, count, role });
+            try d.launch(k.finish, groups, .{ weights.data, weights.table, picks, s.partials, s.scales, s.gate, s.activation, s.down, first, count, role });
+        } else {
+            try d.launch(k.project, groups, .{ weights.data, weights.table, picks, s.codes, s.scales, s.gate, s.activation, s.down, first, count, role });
+        }
     }
 }
 

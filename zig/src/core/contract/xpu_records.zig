@@ -24,6 +24,8 @@ pub const records = [_]Record{
     nativeRecord("tfq6", "tfq6_a8_project", 128, 512, 32),
     nativeRecord("tfq6", "tfq6_slot_prepare", 128, 1056, 32),
     nativeRecord("tfq6", "tfq6_slot_project", 128, 512, 32),
+    nativeRecord("tfq6", "tfq6_slot_dot", 128, 0, 32),
+    nativeRecord("tfq6", "tfq6_slot_finish", 128, 512, 32),
     nativeRecord("tfq6", "tfq6_routed_sum", 128, 0, 32),
     nativeRecord("tfq6", "tfq6_add_shared", 128, 0, 32),
     nativeRecord("flashnext_ultra", "fn_hc_writeback_only", 256, 0, 16),

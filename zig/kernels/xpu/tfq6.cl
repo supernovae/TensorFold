@@ -83,7 +83,25 @@ __kernel void tfq6_a8_prepare(__global const ushort *input, __global const half 
     prepare_block(input, su, q, scales, has_su, values, magnitudes, &inverse);
 }
 
-// Project one prepared A8 row directly from a uniform-rate TFQ6 tensor.
+// A 128-column block has an exact signed integer dot product.
+static int projection_dot(__global const uint *weights, __global const char *activations, uint block,
+                          uint bc, uint lane, uint tile_words, uint coarse_bits, uint fine_bits,
+                          uint coarse_mul, uint fine_mul, uint bias) {
+    int dot = 0;
+    for (uint tc = 0; tc < 8; ++tc) {
+        __global const uint *tile = weights + (block * 64 + tc * 8 + lane / 16) * tile_words;
+        for (uint quad = 0; quad < 4; ++quad) {
+            char4 w = as_char4(unpack_four(tile, 4 * (lane % 16) + quad, coarse_bits, fine_bits,
+                                           coarse_mul, fine_mul, bias));
+            char4 x = vload4(quad, activations + bc * 128 + tc * 16);
+            int4 prod = convert_int4(w) * convert_int4(x);
+            dot += prod.s0 + prod.s1 + prod.s2 + prod.s3;
+        }
+    }
+    return dot;
+}
+
+// Reduce blocks in checkpoint order, then transform and apply output calibration.
 static float project_value(__global const uint *weights, __global const half *weight_scales,
                               __global const char *activations, __global const float *activation_scales,
                               __global const half *sv, uint blocks, uint tile_words,
@@ -94,17 +112,8 @@ static float project_value(__global const uint *weights, __global const half *we
     float acc = 0.0f;
     for (uint bc = 0; bc < blocks; ++bc) {
         uint block = row_group * blocks + bc;
-        int dot = 0;
-        for (uint tc = 0; tc < 8; ++tc) {
-            __global const uint *tile = weights + (block * 64 + tc * 8 + lane / 16) * tile_words;
-            for (uint quad = 0; quad < 4; ++quad) {
-                char4 w = as_char4(unpack_four(tile, 4 * (lane % 16) + quad, coarse_bits, fine_bits,
-                                               coarse_mul, fine_mul, bias));
-                char4 x = vload4(quad, activations + bc * 128 + tc * 16);
-                int4 prod = convert_int4(w) * convert_int4(x);
-                dot += prod.s0 + prod.s1 + prod.s2 + prod.s3;
-            }
-        }
+        int dot = projection_dot(weights, activations, block, bc, lane, tile_words,
+                                 coarse_bits, fine_bits, coarse_mul, fine_mul, bias);
         float weight_scale = vload_half(block, weight_scales) * unit;
         acc = fma((float)dot, activation_scales[bc] * weight_scale, acc);
     }
@@ -158,6 +167,17 @@ __kernel void tfq6_slot_prepare(__global const uchar *packed, __global const tfq
                   codes + slot * cols, scales + slot * (cols / 128), 1, values, mags, &inverse);
 }
 
+static void store_slot_value(uint role, uint slot, uint col, float y, __global float *gate,
+                             __global ushort *activation, __global ushort *down) {
+    uint at = slot * 512 + col;
+    if (role == 0) gate[at] = y;
+    else if (role == 1) {
+        float g = gate[at];
+        // Keep the two FP32 products around the device reciprocal until the BF16 store.
+        activation[at] = narrow((g * native_recip(1.0f + native_exp(-g))) * y);
+    } else down[slot * 2048 + col] = narrow(y);
+}
+
 __attribute__((intel_reqd_sub_group_size(32), reqd_work_group_size(128, 1, 1)))
 __kernel void tfq6_slot_project(__global const uchar *packed, __global const tfq_desc *table,
         __global const int *picks, __global const char *codes, __global const float *scales,
@@ -176,13 +196,52 @@ __kernel void tfq6_slot_project(__global const uchar *packed, __global const tfq
     float y = project_value((__global const uint *)(packed + d.weights), (__global const half *)(packed + d.scales),
         codes + slot * cols, scales + slot * (cols / 128), (__global const half *)(packed + d.sv),
         cols / 128, d.tile_words, d.coarse_bits, d.fine_bits, d.coarse_mul, d.fine_mul, d.bias, d.unit, 1, values);
-    uint at = slot * 512 + col;
-    if (role == 0) gate[at] = y;
-    else if (role == 1) {
-        float g = gate[at];
-        // Keep the two FP32 products around the device reciprocal until the BF16 store.
-        activation[at] = narrow((g * native_recip(1.0f + native_exp(-g))) * y);
-    } else down[slot * 2048 + col] = narrow(y);
+    store_slot_value(role, slot, col, y, gate, activation, down);
+}
+
+__attribute__((intel_reqd_sub_group_size(32), reqd_work_group_size(128, 1, 1)))
+__kernel void tfq6_slot_dot(__global const uchar *packed, __global const tfq_desc *table,
+        __global const int *picks, __global const char *codes, __global int *partials,
+        int first, int count, uint role) {
+    uint slot = get_group_id(1);
+    int id = local_expert(picks, slot, first, count);
+    if (id < 0) return;
+    uint blocks = role == 2 ? 4 : 16;
+    uint block = get_group_id(0);
+    uint bc = block % blocks;
+    uint lane = get_local_id(0);
+    tfq_desc d = table[id * 3 + role];
+    partials[(slot * 64 + block) * 128 + lane] =
+        projection_dot((__global const uint *)(packed + d.weights), codes + slot * blocks * 128,
+                       block, bc, lane, d.tile_words, d.coarse_bits, d.fine_bits, d.coarse_mul, d.fine_mul, d.bias);
+}
+
+__attribute__((intel_reqd_sub_group_size(32), reqd_work_group_size(128, 1, 1)))
+__kernel void tfq6_slot_finish(__global const uchar *packed, __global const tfq_desc *table,
+        __global const int *picks, __global const int *partials, __global const float *scales,
+        __global float *gate, __global ushort *activation, __global ushort *down,
+        int first, int count, uint role) {
+    uint slot = get_group_id(1);
+    uint col = get_global_id(0);
+    int id = local_expert(picks, slot, first, count);
+    if (id < 0) {
+        if (role == 2) down[slot * 2048 + col] = 0;
+        return;
+    }
+    tfq_desc d = table[id * 3 + role];
+    uint blocks = role == 2 ? 4 : 16;
+    uint base = get_group_id(0) * blocks;
+    uint lane = get_local_id(0);
+    __global const half *weights = (__global const half *)(packed + d.scales);
+    float acc = 0.0f;
+    for (uint bc = 0; bc < blocks; ++bc) {
+        int dot = partials[(slot * 64 + base + bc) * 128 + lane];
+        float scale = vload_half(base + bc, weights) * d.unit;
+        acc = fma((float)dot, scales[slot * blocks + bc] * scale, acc);
+    }
+    __local float values[128];
+    float y = tfq6_hadamard(values, lane, acc) * vload_half(col, (__global const half *)(packed + d.sv));
+    store_slot_value(role, slot, col, y, gate, activation, down);
 }
 
 __attribute__((intel_reqd_sub_group_size(32), reqd_work_group_size(128, 1, 1)))
