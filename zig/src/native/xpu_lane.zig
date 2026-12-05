@@ -49,6 +49,7 @@ pub fn Xpu(comptime S: type) type {
         const has_head = @hasDecl(S.Engine, "verifyRows");
         const has_probs = @hasDecl(S.Engine, "draftFirstProbs");
         const has_solo = @hasDecl(S, "soloRows");
+        const has_dflash = @hasDecl(S.Engine, "DFlash");
         /// A stream's sequence, its held drafts, its last window's unkept rows and where that window started.
         pub const Lane = struct {
             seq: *Seq,
@@ -82,7 +83,10 @@ pub fn Xpu(comptime S: type) type {
         /// Context tokens a copy draft must match (copy-only engines).
         copy_match: i64 = 4,
 
-        /// The engine family has drafted rounds (an MTP head) and it loaded one.
+        fn externalDraft(self: *const Self) bool {
+            return if (has_dflash) self.e.dflash != null else false;
+        }
+
         fn drafting(self: *const Self) bool {
             if (comptime @hasDecl(S.Engine, "copy_only")) return true; // copy drafts of the lane core, no head
             return if (comptime has_head) self.e.head != null else false;
@@ -147,7 +151,7 @@ pub fn Xpu(comptime S: type) type {
         /// What the round loop reads at setup: one stream; with a head, drafted windows of up to 16 rows.
         pub fn facts(self: *const Self) lanes.Model {
             if (comptime @hasDecl(S.Engine, "copy_only")) return .{ .exact_width = max_rows, .gpu_tokens = false, .mtp = false, .speculate = false, .speculate_early = false, .plain_guard = true, .window_costs = self.costs[0..max_rows], .hidden_rows = self.streams > 1, .batch_rows = max_rows, .draft_step_ms = self.mtp_ms, .max_streams = self.streams, .copy_match = self.copy_match };
-            if (self.plainSequences()) return .{
+            if (self.plainSequences() and !self.externalDraft()) return .{
                 .exact_width = 1,
                 .gpu_tokens = false,
                 .plain_share = self.streams > 1,
@@ -162,9 +166,13 @@ pub fn Xpu(comptime S: type) type {
                 .mtp = true,
                 .speculate = true,
                 .speculate_early = false,
-                .plain_guard = true, // a round drafts only when its depth beats the decode step on the measured costs
+                .plain_guard = !self.externalDraft(),
+                .copy_drafts = !self.externalDraft(),
                 .drafts = if (@hasDecl(S.Engine, "maxDrafts")) S.Engine.maxDrafts(self.e) else max_rows - 1,
-                .draft_probabilities = has_probs,
+                .draft_probabilities = has_probs and !self.externalDraft(),
+                .fixed_draft_block = self.externalDraft(),
+                .draft_streams = self.externalDraft(),
+                .allocate_shared_drafts = self.externalDraft(),
                 .plain_streams = if (has_probs) 16 else 0,
                 .window_costs = self.costs[0..max_rows],
                 .mtp_step_ms = self.mtp_ms,
@@ -214,7 +222,7 @@ pub fn Xpu(comptime S: type) type {
         }
 
         /// The stream's lane with its sequence bound to the model.
-        fn bound(self: *Self, s: *const lanes.Stream) !*Lane {
+        pub fn bound(self: *Self, s: *const lanes.Stream) !*Lane {
             if (comptime !has_head) unreachable;
             const l = self.lane_of.getPtr(s) orelse return error.UnknownStream;
             self.e.bind(l.seq);
@@ -222,7 +230,7 @@ pub fn Xpu(comptime S: type) type {
         }
 
         /// Commit the lane's last window's kept rows if a keep has not yet (its sequence bound).
-        fn settle(self: *Self, l: *Lane, kept: ?usize) !void {
+        pub fn settle(self: *Self, l: *Lane, kept: ?usize) !void {
             if (comptime !has_head) return;
             const rows = l.pending orelse return;
             l.pending = null;
@@ -495,6 +503,7 @@ pub fn Xpu(comptime S: type) type {
             const self = of(ptr);
             if (comptime !has_head) return error.NoDraftHead;
             if (!self.drafting()) return error.NoDraftHead;
+            if (comptime has_dflash) if (self.externalDraft()) return @import("xpu_lane_dflash2.zig").hold(self, requests);
             for (requests) |r| {
                 const l = try self.bound(r.stream);
                 try self.settle(l, if (r.rows) |path| path.len else null);
