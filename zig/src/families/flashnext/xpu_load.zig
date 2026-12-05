@@ -39,6 +39,7 @@ pub const max_verify_rows = st.max_verify_rows;
 pub const chunk_rows = st.chunk_rows;
 pub const default_solo_rows = st.default_solo_rows;
 pub const max_chunk_rows = st.max_chunk_rows;
+pub const max_qwen4_solo_rows = st.max_qwen4_solo_rows;
 pub const attn_tile_rows = st.attn_tile_rows;
 pub const linearLayer = st.linearLayer;
 pub const linearIndex = st.linearIndex;

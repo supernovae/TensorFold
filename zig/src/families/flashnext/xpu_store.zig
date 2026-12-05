@@ -38,6 +38,7 @@ pub const max_verify_rows: usize = 32;
 pub const chunk_rows: usize = 64;
 pub const default_solo_rows: usize = 2048;
 pub const max_chunk_rows: usize = 2048;
+pub const max_qwen4_solo_rows: usize = 4096;
 pub const attn_tile_rows: usize = 64;
 
 pub const Tensor = core.safetensors.Tensor;

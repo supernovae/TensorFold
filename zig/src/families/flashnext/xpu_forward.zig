@@ -60,8 +60,10 @@ pub const Runner = struct {
     tap_capture: ?dflash2_taps.Capture = null,
 
     pub fn initTp(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, max_len: usize, tp: usize, want_mtp: bool, chunk_cap_in: usize) !*Runner {
-        const chunk_cap = @min(@max(chunk_cap_in, ld.chunk_rows), ld.max_chunk_rows);
         const model = try ld.geometry.read(gpa, io, dir);
+        const max_chunk = if (model.fp8) ld.max_qwen4_solo_rows else ld.max_chunk_rows;
+        if (chunk_cap_in > max_chunk) return error.PrefillChunkTooWide;
+        const chunk_cap = @max(chunk_cap_in, ld.chunk_rows);
         const shp = try TpShape.forModel(model, tp);
         if (model.fp8 and !has_qwen4_fp8) return error.Qwen4Fp8PrototypeDisabled;
         if (model.fp8 and max_len > 65536) return error.Qwen4Fp8ContextTooLarge;
