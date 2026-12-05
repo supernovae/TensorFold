@@ -25,6 +25,7 @@ pub const Options = struct {
     tp: usize = 4,
     mtp: bool = true,
     drafter: ?[]const u8 = null,
+    draft_head_tp: bool = false,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -58,7 +59,7 @@ pub const Engine = struct {
         const runner = try fwd.Runner.initTp(gpa, io, dir, o.context, o.tp, o.mtp, cap_in);
         errdefer runner.deinit();
         const drafter = if (o.drafter) |path|
-            try dflash2.Draft.init(gpa, io, &runner.devs[0], runner.weights[0].embed.w, dir, path)
+            try dflash2.Draft.init(gpa, io, runner, dir, path, o.draft_head_tp)
         else
             null;
         errdefer if (drafter) |d| d.deinit();

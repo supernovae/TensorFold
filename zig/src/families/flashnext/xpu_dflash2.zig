@@ -6,6 +6,7 @@ const st = @import("xpu_store.zig");
 const weights = @import("xpu_weights.zig");
 const ops = @import("xpu_ops.zig");
 const captures = @import("xpu_dflash2_taps.zig");
+const Runner = @import("xpu_forward.zig").Runner;
 
 const dense = ops.linearBf16;
 const off = st.off;
@@ -24,7 +25,7 @@ const slots_n = 64;
 const rank = 256;
 const top = 16;
 const tiles = (vocab + 2047) / 2048;
-const top_len = max_rows * tiles * top;
+const top_len = max_rows * (tiles + st.max_tp - 1) * top;
 const ring_bytes = layers_n * 2 * ring_rows * kv * 2;
 const tap_bytes = layers_n * window_rows * width * 2;
 const Projection = @import("xpu_load.zig").Projection;
@@ -47,7 +48,18 @@ const Layer = struct {
     down: Projection,
 };
 
-const DeviceBuffer = struct { ptr: *anyopaque, bytes: usize };
+const DeviceBuffer = struct { d: *st.Dev, ptr: *anyopaque, bytes: usize };
+const Head = struct {
+    d: *st.Dev,
+    weight: Projection,
+    input: *anyopaque,
+    logits: *anyopaque,
+    values: *anyopaque,
+    indices: *anyopaque,
+    top_kernel: ze.H,
+    tiles: usize,
+    token_offset: u32,
+};
 const Slot = struct { ring: *anyopaque, taps: *anyopaque, end: usize = 0 };
 pub const Request = struct { slot: u32, pending: u32, start: usize, out: []u32 };
 pub const Cache = struct { ring: *anyopaque };
@@ -74,12 +86,13 @@ pub const Draft = struct {
     pred: []const u8 = undefined,
     succ: []const u8 = undefined,
     fc: Projection = undefined,
-    head: Projection = undefined,
+    heads: [st.max_tp]Head = undefined,
+    head_count: usize = 0,
     selector: Projection = undefined,
     norm_in: *anyopaque = undefined,
     norm_out: *anyopaque = undefined,
     inv: *anyopaque = undefined,
-    k: struct { taps: ze.H, conv: ze.H, swiglu: ze.H, rope: ze.H, cache_v: ze.H, attn: ze.H, top: ze.H } = undefined,
+    k: struct { taps: ze.H, conv: ze.H, swiglu: ze.H, rope: ze.H, cache_v: ze.H, attn: ze.H } = undefined,
     b: struct {
         taps: *anyopaque,
         fused: *anyopaque,
@@ -99,13 +112,11 @@ pub const Draft = struct {
         gate: *anyopaque,
         up: *anyopaque,
         hidden: *anyopaque,
-        logits: *anyopaque,
-        values: *anyopaque,
-        indices: *anyopaque,
         selector: *anyopaque,
     } = undefined,
 
-    pub fn init(gpa: std.mem.Allocator, io: std.Io, d: *st.Dev, embed: *anyopaque, target: []const u8, dir: []const u8) !*Draft {
+    pub fn init(gpa: std.mem.Allocator, io: std.Io, r: *Runner, target: []const u8, dir: []const u8, shard_head: bool) !*Draft {
+        const d = &r.devs[0];
         if (!d.model.fp8) return error.DraftForAnotherTarget;
         const config_path = try std.fs.path.join(gpa, &.{ dir, "config.json" });
         defer gpa.free(config_path);
@@ -119,7 +130,7 @@ pub const Draft = struct {
         errdefer gpa.destroy(self);
         const host: *Host = @ptrCast(@alignCast(try d.g.hostAlloc(@sizeOf(Host))));
         errdefer d.g.free(host);
-        self.* = .{ .gpa = gpa, .io = io, .d = d, .file = try core.safetensors.File.open(gpa, io, file_path), .host = host, .embed = embed };
+        self.* = .{ .gpa = gpa, .io = io, .d = d, .file = try core.safetensors.File.open(gpa, io, file_path), .host = host, .embed = r.weights[0].embed.w };
         errdefer {
             self.freeDevice();
             self.file.close(io);
@@ -132,11 +143,6 @@ pub const Draft = struct {
         self.norm_in = try self.norm("hidden_norm.weight", width);
         self.norm_out = try self.norm("norm.weight", width);
         for (&self.layers, 0..) |*l, i| l.* = try self.loadLayer(i);
-        var store = try st.Store.open(gpa, io, target);
-        defer store.deinit();
-        const output = try store.hold("language_model.lm_head.weight");
-        if (!output.is(.bf16, &.{ vocab, width })) return error.TargetBinding;
-        self.head = try self.denseWeight(output.bytes, vocab, width);
         var inv: [64]f32 = undefined;
         for (&inv, 0..) |*v, i| v.* = @floatCast(std.math.pow(f64, config.theta, -@as(f64, @floatFromInt(i)) / 64));
         self.inv = try self.upload(std.mem.sliceAsBytes(&inv));
@@ -148,7 +154,6 @@ pub const Draft = struct {
             .rope = try self.kernel(module, "fn_df_rope", 16),
             .cache_v = try self.kernel(module, "fn_df_cache_v", 256),
             .attn = try self.kernel(module, "fn_df_attn", 16),
-            .top = try self.kernel(module, "fn_df_top16", 16),
         };
         self.b = .{
             .taps = try self.alloc(context_rows * layers_n * width * 2),
@@ -169,11 +174,26 @@ pub const Draft = struct {
             .gate = try self.alloc(max_rows * ff * 2),
             .up = try self.alloc(max_rows * ff * 2),
             .hidden = try self.alloc(max_rows * width * 2),
-            .logits = try self.alloc(max_rows * vocab * 2),
-            .values = try self.alloc(@sizeOf(@FieldType(Host, "values"))),
-            .indices = try self.alloc(@sizeOf(@FieldType(Host, "indices"))),
             .selector = try self.alloc(@sizeOf(@FieldType(Host, "selector"))),
         };
+        self.head_count = 0;
+        if (shard_head) {
+            // The target already holds the same BF16 head in contiguous vocabulary shards.
+            for (0..r.tp) |rk| {
+                const peer = &r.devs[rk];
+                const image = if (rk == 0) module else try peer.g.module(&@import("xpu_flashnext_kernels").flashnext_fp8);
+                const proj = r.weights[rk].head;
+                self.heads[rk] = try self.makeHead(peer, image, proj, @intCast(rk * proj.n));
+                self.head_count += 1;
+            }
+        } else {
+            var store = try st.Store.open(gpa, io, target);
+            defer store.deinit();
+            const output = try store.hold("language_model.lm_head.weight");
+            if (!output.is(.bf16, &.{ vocab, width })) return error.TargetBinding;
+            self.heads[0] = try self.makeHead(d, module, try self.denseWeight(output.bytes, vocab, width), 0);
+            self.head_count = 1;
+        }
         try d.sync();
         d.dropStaging();
         return self;
@@ -181,7 +201,8 @@ pub const Draft = struct {
 
     fn freeDevice(self: *Draft) void {
         self.d.sync() catch {};
-        for (self.device.items) |buf| self.d.freeBuf(buf.ptr, buf.bytes);
+        for (self.heads[0..self.head_count]) |head| if (head.d != self.d) head.d.sync() catch {};
+        for (self.device.items) |buf| buf.d.freeBuf(buf.ptr, buf.bytes);
         self.device.deinit(self.gpa);
     }
 
@@ -193,9 +214,13 @@ pub const Draft = struct {
     }
 
     fn alloc(self: *Draft, bytes: usize) !*anyopaque {
+        return self.allocOn(self.d, bytes);
+    }
+
+    fn allocOn(self: *Draft, d: *st.Dev, bytes: usize) !*anyopaque {
         try self.device.ensureUnusedCapacity(self.gpa, 1);
-        const ptr = try self.d.allocBuf(bytes);
-        self.device.appendAssumeCapacity(.{ .ptr = ptr, .bytes = bytes });
+        const ptr = try d.allocBuf(bytes);
+        self.device.appendAssumeCapacity(.{ .d = d, .ptr = ptr, .bytes = bytes });
         return ptr;
     }
 
@@ -212,6 +237,45 @@ pub const Draft = struct {
         return k;
     }
 
+    fn makeHead(self: *Draft, d: *st.Dev, module: ze.H, weight: Projection, offset: u32) !Head {
+        if (weight.k != width or weight.n == 0 or weight.s != null) return error.TargetBinding;
+        const tile_count = (weight.n + 2047) / 2048;
+        const result_bytes = max_rows * tile_count * top * 4;
+        const k = try d.g.kernel(module, "fn_df_top16");
+        try ze.check(d.g.api.zeKernelSetGroupSize(k, 16, 1, 1));
+        try d.g.indirect(k);
+        return .{
+            .d = d,
+            .weight = weight,
+            .input = if (d == self.d) self.b.norm else try self.allocOn(d, max_rows * width * 2),
+            .logits = try self.allocOn(d, max_rows * weight.n * 2),
+            .values = try self.allocOn(d, result_bytes),
+            .indices = try self.allocOn(d, result_bytes),
+            .top_kernel = k,
+            .tiles = tile_count,
+            .token_offset = offset,
+        };
+    }
+
+    fn projectHead(self: *Draft, rows: usize) !void {
+        const group = self.heads[0..self.head_count];
+        if (group.len > 1) try self.d.sync();
+        var first: usize = 0;
+        for (group) |h| {
+            if (h.d != self.d) try h.d.copy(h.input, self.b.norm, rows * width * 2);
+            try dense(h.d, h.weight, h.input, h.logits, rows);
+            try h.d.launch(h.top_kernel, .{ .x = @intCast(rows), .y = @intCast(h.tiles) }, .{
+                h.logits, @as(i32, @intCast(h.weight.n)), h.values, h.indices,
+            });
+            const n = rows * h.tiles * top;
+            try h.d.copy(self.host.values[first..][0..n].ptr, h.values, n * 4);
+            try h.d.copy(self.host.indices[first..][0..n].ptr, h.indices, n * 4);
+            first += n;
+        }
+        try self.d.copy(&self.host.selector, self.b.selector, rows * rank * 2);
+        for (group) |h| try h.d.sync();
+    }
+
     fn tensor(self: *Draft, name: []const u8, dims: []const usize) ![]const u8 {
         const t = self.file.get(name) orelse return error.MissingDraftWeight;
         if (!t.is(.bf16, dims)) return error.UnexpectedDraftTensor;
@@ -221,7 +285,7 @@ pub const Draft = struct {
     fn denseWeight(self: *Draft, data: []const u8, n: usize, k: usize) !Projection {
         try self.device.ensureUnusedCapacity(self.gpa, 1);
         const p = try weights.dense(self.gpa, self.d, data, n, k);
-        self.device.appendAssumeCapacity(.{ .ptr = p.w.?, .bytes = ((n + 15) / 16) * 16 * k * 2 });
+        self.device.appendAssumeCapacity(.{ .d = self.d, .ptr = p.w.?, .bytes = ((n + 15) / 16) * 16 * k * 2 });
         return p;
     }
 
@@ -408,16 +472,11 @@ pub const Draft = struct {
         for (&self.layers, 0..) |*l, i| try self.forwardLayer(l, i, rows);
         try self.rms(b.x, self.norm_out, b.norm, rows);
         try dense(d, self.selector, b.norm, b.selector, rows);
-        try dense(d, self.head, b.norm, b.logits, rows);
-        try d.launch(self.k.top, .{ .x = @intCast(rows), .y = tiles }, .{ b.logits, @as(i32, vocab), b.values, b.indices });
-        try d.copy(&self.host.values, b.values, rows * tiles * top * 4);
-        try d.copy(&self.host.indices, b.indices, rows * tiles * top * 4);
-        try d.copy(&self.host.selector, b.selector, rows * rank * 2);
-        try d.sync();
+        try self.projectHead(rows);
         for (requests, 0..) |r, i| {
             var parent = r.pending;
             for (r.out, 1..) |*p, depth| {
-                parent = try self.select(i * block + depth, parent);
+                parent = try self.select(rows, i * block + depth, parent);
                 p.* = parent;
             }
         }
@@ -463,28 +522,44 @@ pub const Draft = struct {
         }
     }
 
-    fn select(self: *const Draft, row: usize, parent: u32) !u32 {
-        const values = self.host.values[row * tiles * top ..][0 .. tiles * top];
-        const ids = self.host.indices[row * tiles * top ..][0 .. tiles * top];
-        var cursors: [tiles]usize = @splat(0);
+    fn select(self: *const Draft, rows: usize, row: usize, parent: u32) !u32 {
+        const group = self.heads[0..self.head_count];
+        var starts: [st.max_tp]usize = undefined;
+        var cursors: [st.max_tp][tiles]u8 = @splat(@splat(0));
+        var first: usize = 0;
+        for (group, 0..) |head, i| {
+            starts[i] = first + row * head.tiles * top;
+            first += rows * head.tiles * top;
+        }
         var prev: [rank]f64 = undefined;
         for (&prev, self.host.selector[row], 0..) |*v, s, i| v.* = @as(f64, bf(s)) * code(self.pred, parent, i);
         var best: u32 = std.math.maxInt(u32);
         var score: f64 = -std.math.inf(f64);
+        // A shard may cut through a tile. Merge by global token ID so top-16 ties stay exact.
         for (0..top) |_| {
-            var tile: usize = 0;
-            for (1..tiles) |i| {
-                const a = i * top + cursors[i];
-                const b = tile * top + cursors[tile];
-                if (values[a] > values[b] or (values[a] == values[b] and ids[a] < ids[b])) tile = i;
-            }
-            const at = tile * top + cursors[tile];
-            cursors[tile] += 1;
-            const id = ids[at];
+            var best_rank: usize = 0;
+            var best_tile: usize = 0;
+            var best_value: f32 = -std.math.inf(f32);
+            var id: u32 = std.math.maxInt(u32);
+            for (group, 0..) |h, rk| for (0..h.tiles) |tile| {
+                const at = starts[rk] + tile * top + cursors[rk][tile];
+                const value = self.host.values[at];
+                const local = self.host.indices[at];
+                if (local < h.weight.n) {
+                    const token = h.token_offset + local;
+                    if (value > best_value or (value == best_value and token < id)) {
+                        best_rank = rk;
+                        best_tile = tile;
+                        best_value = value;
+                        id = token;
+                    }
+                }
+            };
             if (id >= vocab) return error.InvalidDraftCandidate;
+            cursors[best_rank][best_tile] += 1;
             var edge: f64 = 0;
             for (prev, 0..) |v, i| edge += v * code(self.succ, id, i);
-            const weighted = values[at] + 0.6 * edge;
+            const weighted = best_value + 0.6 * edge;
             if (weighted > score or (weighted == score and id < best)) {
                 score = weighted;
                 best = id;

@@ -6,7 +6,8 @@ const draft = @import("xpu_dflash2.zig");
 pub fn run(e: *eng.Engine, io: std.Io, target: []const u8, dir: []const u8, ids: []const u32, steps: usize) !void {
     if (ids.len == 0 or steps == 0 or ids.len + steps > e.max_len) return error.InvalidDraftFixture;
     const r = e.r;
-    const drafter = try draft.Draft.init(e.gpa, io, &r.devs[0], r.weights[0].embed.w, target, dir);
+    const sharded = try @import("sys").environment.read(bool, "XPU_DFLASH2_HEAD_TP", false);
+    const drafter = try draft.Draft.init(e.gpa, io, r, target, dir, sharded);
     defer drafter.deinit();
     try drafter.checkAttention();
     const output = try e.gpa.alloc(u32, steps);
@@ -42,12 +43,14 @@ pub fn run(e: *eng.Engine, io: std.Io, target: []const u8, dir: []const u8, ids:
     var proposals: usize = 0;
     var accepted: usize = 0;
     var rounds: usize = 0;
+    var proposal_hash = std.hash.XxHash64.init(0);
     const decode_start = eng.nowNs();
     while (written < steps) {
         const count: usize = @min(@as(usize, draft.block - 1), steps - written - 1);
         var window: [draft.block]u32 = undefined;
         window[0] = output[written - 1];
         if (count > 0) try drafter.propose(&.{.{ .slot = 0, .pending = window[0], .start = e.m.pos, .out = window[1 .. count + 1] }});
+        proposal_hash.update(std.mem.sliceAsBytes(window[1 .. count + 1]));
         r.tap_capture = drafter.capture(count + 1);
         e.verifyRows(window[0 .. count + 1]) catch |err| {
             r.tap_capture = null;
@@ -78,6 +81,7 @@ pub fn run(e: *eng.Engine, io: std.Io, target: []const u8, dir: []const u8, ids:
         .rounds = rounds,
         .decode_seconds = decode_s,
         .equal_to_plain = std.mem.eql(u32, output, plain),
+        .proposal_hash = proposal_hash.final(),
         .token_hash = std.hash.XxHash64.hash(0, std.mem.sliceAsBytes(output)),
     }, .{});
     defer e.gpa.free(verdict);
