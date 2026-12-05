@@ -24,7 +24,7 @@ const Descriptor = extern struct {
 };
 
 pub const Weights = struct { data: *anyopaque, table: *anyopaque };
-pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, dense_pair: ze.H, hc_down: ze.H, hc_upmix: ze.H };
+pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, dot_shared: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, dense_pair: ze.H, hc_down: ze.H, hc_upmix: ze.H };
 pub const Scratch = struct {
     codes: *anyopaque,
     partials: *anyopaque,
@@ -137,7 +137,7 @@ pub fn forward(d: *Dev, weights: Weights, s: Scratch, picks: *anyopaque, x: *any
         const groups: ze.GroupCount = .{ .x = if (role == 2) 16 else 4, .y = rows * 9 };
         // Independent block dots retain their serial FP32 reduction order in the finish kernel.
         if (rows <= 4) {
-            try d.launch(k.dot, .{ .x = 64, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.partials, first, count, role });
+            try d.launch(if (rows == 4) k.dot_shared else k.dot, .{ .x = 64, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.partials, first, count, role });
             try d.launch(k.finish, groups, .{ weights.data, weights.table, picks, s.partials, s.scales, s.gate, s.activation, s.down, first, count, role });
         } else {
             try d.launch(k.project, groups, .{ weights.data, weights.table, picks, s.codes, s.scales, s.gate, s.activation, s.down, first, count, role });

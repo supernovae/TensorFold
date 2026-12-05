@@ -261,6 +261,7 @@ pub const Dev = struct {
                 .prepare = try d.loadK(tm, "tfq6_slot_prepare", 128),
                 .project = try d.loadK(tm, "tfq6_slot_project", 128),
                 .dot = try d.loadK(tm, "tfq6_slot_dot", 128),
+                .dot_shared = try d.loadK(tm, "tfq6_slot_dot_shared", 128),
                 .finish = try d.loadK(tm, "tfq6_slot_finish", 128),
                 .sum = try d.loadK(tm, "tfq6_routed_sum", 128),
                 .shared = try d.loadK(tm, "tfq6_add_shared", 128),
