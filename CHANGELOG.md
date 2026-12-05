@@ -49,6 +49,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 - XPU: opt-in Qwen4-35B-A3B TFQ Ultra 4.50 serving on one, two or four Arc Pro B70 cards with packed experts and Engram (#6454).
 
+- The B70 contract checks Qwen sparse attention selection order, counts and flags against a host oracle. (#6425).
+
 - Release notes for 1.3.10 in docs/releases/1.3.10.md (#6384).
 
 ## 1.3.10
