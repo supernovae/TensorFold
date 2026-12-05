@@ -26,6 +26,7 @@ pub const Options = struct {
     mtp: bool = true,
     drafter: ?[]const u8 = null,
     draft_peers: bool = false,
+    verify_narrow: u32 = 0,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -48,6 +49,7 @@ pub const Engine = struct {
     load_seconds: f64,
     head: ?u8 = null,
     verify_audit_left: u32 = 10,
+    verify_narrow: u32 = 0,
     dflash: ?*dflash2.Draft = null,
     draft_peers: [ld.max_tp]?*dflash2.Draft = @splat(null),
     own: fwd.Seq = undefined,
@@ -88,6 +90,7 @@ pub const Engine = struct {
             .head = if (runner.has_mtp or drafter != null) 1 else null,
             .dflash = drafter,
             .draft_peers = draft_peers,
+            .verify_narrow = o.verify_narrow,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -203,6 +206,11 @@ pub const Engine = struct {
         {
             if (e.dflash) |d| e.r.tap_capture = d.capture(total);
             defer e.r.tap_capture = null;
+            const devs = e.r.devs[0..e.r.tp];
+            for (devs) |*dev| dev.verify_narrow = e.verify_narrow;
+            defer for (devs) |*dev| {
+                dev.verify_narrow = 0;
+            };
             try e.r.verifyMulti(sqs[0..slots_in.len], wins);
         }
         if (e.dflash) |d| {
