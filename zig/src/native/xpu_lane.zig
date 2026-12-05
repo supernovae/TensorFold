@@ -48,7 +48,7 @@ pub fn Xpu(comptime S: type) type {
         /// The family's engine has drafted rounds (Nemotron: verifyRows, keepRows, draftKept, draftFirst).
         const has_head = @hasDecl(S.Engine, "verifyRows");
         const has_probs = @hasDecl(S.Engine, "draftFirstProbs");
-        const reports_rows = @hasDecl(S, "logprobs") and S.logprobs;
+        pub const Log = @import("xpu_lane_logrows.zig").Rows(Self, @hasDecl(S, "logprobs") and S.logprobs);
         const has_solo = @hasDecl(S, "soloRows");
         /// A stream's sequence, its held drafts, its last window's unkept rows and where that window started.
         pub const Lane = struct {
@@ -67,7 +67,6 @@ pub fn Xpu(comptime S: type) type {
         gpa: std.mem.Allocator,
         e: *S.Engine,
         logits: []f32,
-        first_row: ?lanes.LogprobRow = null,
         drawn: [ring]u32 = undefined,
         next: u64 = 0,
         /// Set by the host when the process is asked to stop: rounds and prompt windows then end with ShuttingDown.
@@ -134,7 +133,7 @@ pub fn Xpu(comptime S: type) type {
                     .cancel_prefill = if (has_head) cancelPrefillFn else null,
                     .reports_fill = has_head,
                     .first = firstFn,
-                    .first_row = if (reports_rows) firstRowFn else null,
+                    .first_row = Log.first_row,
                     .queue = queueFn,
                     .read = readFn,
                     .verify = verifyFn,
@@ -304,9 +303,7 @@ pub fn Xpu(comptime S: type) type {
                 try e.sync();
             }
             if (s.isCancelled()) return error.Cancelled;
-            const pick = try self.step(ids[ids.len - 1], s.sampling, ids.len);
-            _ = self.take(pick);
-            self.first_row = try self.logRow(s, pick);
+            _ = self.take(try self.step(ids[ids.len - 1], s.sampling, ids.len));
         }
 
         fn prefillStepFn(ptr: *anyopaque, s: *lanes.Stream, max_rows_cap: u32) anyerror!bool {
@@ -360,29 +357,6 @@ pub fn Xpu(comptime S: type) type {
             of(ptr).e.snapDrop(@ptrCast(@alignCast(saved)));
         }
 
-        /// Capture before switching streams; prefill, sampling and row reporting use the same target logits.
-        pub fn logRow(self: *Self, s: *const lanes.Stream, pick: u32) !?lanes.LogprobRow {
-            if (comptime !reports_rows) return null;
-            const k = s.logprobs orelse return null;
-            try self.e.fetchLogits(self.logits);
-            return @import("xpu_logrow.zig").row(self.logits, pick, k);
-        }
-
-        fn firstRowFn(ptr: *anyopaque, s: *lanes.Stream) anyerror!lanes.LogprobRow {
-            const self = of(ptr);
-            const first = if (self.sequenceLanes()) (self.lane_of.get(s) orelse return error.NoLogits).first_row else self.first_row;
-            return first orelse error.NoLogits;
-        }
-
-        fn windowLogRows(self: *Self, base: usize, w: be.Window, o: be.Verified) void {
-            if (comptime !reports_rows) return;
-            const k = w.stream.logprobs orelse return;
-            const v = self.e.vocab();
-            for (o.rows, o.sampled, 0..) |*row, pick, i| {
-                row.* = @import("xpu_logrow.zig").row(self.row_logits[(base + i) * v ..][0..v], pick, k);
-            }
-        }
-
         fn firstFn(ptr: *anyopaque, s: *lanes.Stream, position: u64) anyerror!u64 {
             const self = of(ptr);
             if (position != s.prompt_len) return error.PositionMismatch;
@@ -419,7 +393,6 @@ pub fn Xpu(comptime S: type) type {
             if (w.rows() != 1 or w.parents != null) return error.WindowTooWide;
             if (w.positions[0] != self.e.m.pos + 1) return error.PositionMismatch;
             out[0].sampled[0] = try self.step(w.pending, w.stream.sampling, w.positions[0]);
-            if (try self.logRow(w.stream, out[0].sampled[0])) |row| out[0].rows[0] = row;
         }
 
         /// A decision, on the engine thread between two rounds: the engine scores it on its own sequence.
@@ -450,15 +423,13 @@ pub fn Xpu(comptime S: type) type {
                 l.held_n = 0;
                 if (rows == 1) { // no drafts: the decode step, kept in place
                     o.sampled[0] = try self.stepOne(w.pending, w.stream.sampling, w.positions[0]);
-                    if (try self.logRow(w.stream, o.sampled[0])) |row| o.rows[0] = row;
+                    if (try Log.capture(self, w.stream, o.sampled[0])) |row| o.rows[0] = row;
                     continue;
                 }
                 try e.verifyRows(ids[0..rows]);
                 try self.drawRows(0, rows, w.stream.sampling, w.positions, o.sampled);
-                if (reports_rows and w.stream.logprobs != null) {
-                    try e.rowLogits(self.row_logits[0 .. rows * e.vocab()]);
-                    self.windowLogRows(0, w, o.*);
-                }
+                try Log.fetch(self, &.{w}, rows);
+                Log.write(self, 0, w, o.*);
                 @memcpy(o.drafts, ids[1..rows]);
                 l.pending = @intCast(rows);
             }
@@ -499,17 +470,12 @@ pub fn Xpu(comptime S: type) type {
                     sub_n += 1;
                 }
                 try e.verifyMulti(slots[0..sub_n], wins[0..sub_n]);
-                if (reports_rows) for (windows[w0 .. w0 + sub_n]) |w| {
-                    if (w.stream.logprobs != null) {
-                        try e.rowLogits(self.row_logits[0 .. total * e.vocab()]);
-                        break;
-                    }
-                };
+                try Log.fetch(self, windows[w0 .. w0 + sub_n], total);
                 var base: usize = 0;
                 for (windows[w0 .. w0 + sub_n], out[w0 .. w0 + sub_n], 0..) |w, *o, i| {
                     const rows = w.rows();
                     try self.drawRows(base, rows, w.stream.sampling, w.positions, o.sampled);
-                    self.windowLogRows(base, w, o.*);
+                    Log.write(self, base, w, o.*);
                     @memcpy(o.drafts, ids[i][1..rows]);
                     lns[i].pending = @intCast(rows);
                     base += rows;
