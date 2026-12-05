@@ -50,7 +50,6 @@ pub const Engine = struct {
     mtp_conf: f64,
     load_seconds: f64,
     head: ?u8 = null,
-    verify_audit_left: u32 = 10,
     verify_narrow: u32 = 0,
     wide_draft_verify: bool = false,
     dflash: ?*dflash2.Draft = null,
@@ -222,8 +221,6 @@ pub const Engine = struct {
             total += tokens.len;
         }
         if (total == 0 or total > ld.max_verify_rows) return error.WindowTooWide;
-        const audit = slots_in.len == 4 and e.verify_audit_left > 0 and sqs[0].pos >= 16_384;
-        const begin = if (audit) nowNs() else 0;
         {
             if (e.dflash) |d| e.r.tap_capture = d.capture(total);
             defer e.r.tap_capture = null;
@@ -240,10 +237,6 @@ pub const Engine = struct {
                 try d.saveWindow(slot, total, first, ids.len);
                 first += ids.len;
             }
-        }
-        if (audit) {
-            e.verify_audit_left -= 1;
-            std.debug.print("VERIFY4 rows={d} ns={d}\n", .{ total, nowNs() - begin });
         }
     }
 
