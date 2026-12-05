@@ -10,9 +10,24 @@ const wide = 8192;
 const rank = 256;
 const hidden = 2048;
 
-pub const Op = enum { dense_bf16, dense_f32, hc_down, hc_upmix };
+pub const Op = enum {
+    dense_bf16,
+    dense_f32,
+    hc_down,
+    hc_upmix,
+    pair_bf16,
+    pair_f32,
+
+    fn paired(op: Op) bool {
+        return op == .pair_bf16 or op == .pair_f32;
+    }
+    fn floatStore(op: Op) bool {
+        return op == .dense_f32 or op == .pair_f32;
+    }
+};
 
 const dense_shapes = [_]spec.Shape{ .{ .rows = 1, .n = 257, .k = 2048 }, .{ .rows = 4, .n = 128, .k = 4096 }, .{ .rows = 17, .n = 64, .k = 256 } };
+const pair_shapes = [_]spec.Shape{ .{ .rows = 32, .n = 257, .k = 2048 }, .{ .rows = 34, .n = 128, .k = 4096 }, .{ .rows = 64, .n = 64, .k = 256 } };
 const down_shapes = [_]spec.Shape{ .{ .rows = 1, .n = rank, .k = wide }, .{ .rows = 4, .n = rank + 4, .k = wide }, .{ .rows = 17, .n = rank + 4, .k = wide } };
 const up_shapes = [_]spec.Shape{ .{ .rows = 1, .n = hidden, .k = rank }, .{ .rows = 4, .n = hidden, .k = rank }, .{ .rows = 17, .n = hidden, .k = rank } };
 
@@ -46,6 +61,7 @@ pub const Projection = struct {
     pub fn init(a: A, d: *hw.Dev, op: Op, control: bool) !Projection {
         const name: [:0]const u8 = switch (op) {
             .dense_f32, .dense_bf16 => "fn_ultra_dense",
+            .pair_f32, .pair_bf16 => "fn_ultra_dense_pair",
             .hc_down => "fn_ultra_hc_down",
             .hc_upmix => "fn_ultra_hc_upmix",
         };
@@ -57,16 +73,18 @@ pub const Projection = struct {
         self.rig.deinit();
     }
     pub fn kernel(self: *Projection) gates.Kernel {
-        const good = [_][]const u8{ "Ultra dense BF16 store", "Ultra dense FP32 store", "Ultra hyperconnection down and injection", "Ultra four-stream hyperconnection mix" };
-        const bad = [_][]const u8{ "Ultra dense BF16 shifted weights", "Ultra dense FP32 shifted weights", "Ultra hyperconnection down shifted weights", "Ultra four-stream mix shifted weights" };
-        return .{ .spec = .{ .name = (if (self.control) bad else good)[@backingInt(self.op)], .accum = .none, .depth = depth, .out = if (self.op == .dense_f32) .f32 else .bf16, .served = switch (self.op) {
+        const good = [_][]const u8{ "Ultra dense BF16 store", "Ultra dense FP32 store", "Ultra hyperconnection down and injection", "Ultra four-stream hyperconnection mix", "Ultra paired dense BF16 store", "Ultra paired dense FP32 store" };
+        const bad = [_][]const u8{ "Ultra dense BF16 shifted weights", "Ultra dense FP32 shifted weights", "Ultra hyperconnection down shifted weights", "Ultra four-stream mix shifted weights", "Ultra paired dense BF16 shifted weights", "Ultra paired dense FP32 shifted weights" };
+        return .{ .spec = .{ .name = (if (self.control) bad else good)[@backingInt(self.op)], .accum = .none, .depth = depth, .out = if (self.op.floatStore()) .f32 else .bf16, .served = switch (self.op) {
             .dense_bf16, .dense_f32 => &dense_shapes,
+            .pair_bf16, .pair_f32 => &pair_shapes,
             .hc_down => &down_shapes,
             .hc_upmix => &up_shapes,
         }, .tiles = .{ .{ .size = 4 }, .{}, .{} } }, .ctx = self, .vt = &vt, .control = if (self.control) .shapes else null };
     }
     pub fn prepare(self: *Projection, s: spec.Shape, fill: gates.Fill, seed: u64) !bool {
         if (s.rows == 0 or s.rows > 65 or s.k == 0 or s.k % 64 != 0 or s.n == 0) return false;
+        if (self.op.paired() and s.rows % 2 != 0) return false;
         switch (self.op) {
             .hc_down => if (s.k != wide or (s.n != rank and s.n != rank + 4)) return false,
             .hc_upmix => if (s.k != rank or s.n != hidden) return false,
@@ -98,7 +116,7 @@ pub const Projection = struct {
             const y = projected(inrow, c);
             const dest = if (self.op == .hc_down and c >= rank) s.rows * rank + r * 4 + c - rank else r * (if (self.op == .hc_down) rank else s.n) + c;
             self.expected.items[dest] = switch (self.op) {
-                .dense_bf16, .dense_f32 => y,
+                .dense_bf16, .dense_f32, .pair_bf16, .pair_f32 => y,
                 .hc_down => if (c < rank) rounded(y * 0.25 * sigmoid(y * 0.25)) else rounded(2 * rounded(sigmoid(y * 0.25))),
                 .hc_upmix => blk: {
                     var total: f32 = 0;
@@ -114,7 +132,7 @@ pub const Projection = struct {
         self.w = try self.rig.input(std.mem.sliceAsBytes(weights));
         if (norm.len > 0) self.norm = try self.rig.input(std.mem.sliceAsBytes(norm));
         const out_width = if (self.op == .hc_down) rank else s.n;
-        self.out = try self.rig.output(s.rows * out_width * @as(usize, if (self.op == .dense_f32) 4 else 2));
+        self.out = try self.rig.output(s.rows * out_width * @as(usize, if (self.op.floatStore()) 4 else 2));
         if (self.op == .hc_down) self.inj = if (s.n > rank) try self.rig.output(s.rows * 4 * 2) else try self.rig.scratch(s.rows * 4 * 2);
         return true;
     }
@@ -125,9 +143,9 @@ pub const Projection = struct {
     }
     pub fn run(self: *Projection) !void {
         const s = self.shape;
-        const groups = [3]u32{ @intCast((s.n + 63) / 64), @intCast(s.rows), 1 };
+        const groups = [3]u32{ @intCast((s.n + 63) / 64), @intCast(if (self.op.paired()) s.rows / 2 else s.rows), 1 };
         switch (self.op) {
-            .dense_bf16, .dense_f32 => try self.rig.launch(self.image, groups, .{ self.x, self.w, self.out, @as(u32, @intCast(s.k)), @as(u32, @intCast(s.n)), @as(u32, @intFromBool(self.op == .dense_f32)) }),
+            .dense_bf16, .dense_f32, .pair_bf16, .pair_f32 => try self.rig.launch(self.image, groups, .{ self.x, self.w, self.out, @as(u32, @intCast(s.k)), @as(u32, @intCast(s.n)), @as(u32, @intFromBool(self.op.floatStore())) }),
             .hc_down => try self.rig.launch(self.image, groups, .{ self.x, self.w, self.out, self.inj, @as(u32, @intCast(s.n)) }),
             .hc_upmix => try self.rig.launch(self.image, groups, .{ self.x, self.norm, self.w, self.out }),
         }
@@ -144,7 +162,7 @@ pub const Projection = struct {
     pub fn check(self: *Projection, _: gates.Gate) !?[]const u8 {
         const bytes = try self.rig.outputBytes();
         for (self.expected.items, 0..) |v, i| {
-            const got = if (self.op == .dense_f32) @as(f32, @bitCast(std.mem.readInt(u32, bytes[i * 4 ..][0..4], .little))) else spec.fromBf16(std.mem.readInt(u16, bytes[i * 2 ..][0..2], .little));
+            const got = if (self.op.floatStore()) @as(f32, @bitCast(std.mem.readInt(u32, bytes[i * 4 ..][0..4], .little))) else spec.fromBf16(std.mem.readInt(u16, bytes[i * 2 ..][0..2], .little));
             if (got != v and !(std.math.isNan(got) and std.math.isNan(v))) return "projected value differs from the signed-column oracle";
         }
         return null;
