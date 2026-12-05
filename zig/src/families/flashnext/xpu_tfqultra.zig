@@ -6,6 +6,7 @@ const layout = core.tfq6_moe_layout;
 const ze = @import("ze");
 const Dev = @import("xpu_store.zig").Dev;
 const Allocator = std.mem.Allocator;
+const grouped_rows = 16;
 
 const Meta = *align(1) const format.Tfp6TensorMeta;
 const Descriptor = extern struct {
@@ -23,9 +24,11 @@ const Descriptor = extern struct {
 };
 
 pub const Weights = struct { data: *anyopaque, table: *anyopaque };
-pub const Kernels = struct { prepare: ze.H, project: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, hc_down: ze.H, hc_upmix: ze.H };
+pub const Kernels = struct { prepare: ze.H, project: ze.H, dot: ze.H, groups: ze.H, grouped_dot: ze.H, finish: ze.H, sum: ze.H, shared: ze.H, dense: ze.H, hc_down: ze.H, hc_upmix: ze.H };
 pub const Scratch = struct {
     codes: *anyopaque,
+    partials: *anyopaque,
+    groups: *anyopaque,
     scales: *anyopaque,
     gate: *anyopaque,
     activation: *anyopaque,
@@ -35,6 +38,8 @@ pub const Scratch = struct {
         const slots = rows * 9;
         return .{
             .codes = try d.allocBuf(slots * 2048),
+            .partials = try d.allocBuf(@as(usize, @min(rows, grouped_rows)) * 9 * 8192 * @sizeOf(i32)),
+            .groups = try d.allocBuf(@as(usize, @min(rows, grouped_rows)) * 9 * @sizeOf([4]i32)),
             .scales = try d.allocBuf(slots * 16 * 4),
             .gate = try d.allocBuf(slots * 512 * 4),
             .activation = try d.allocBuf(slots * 512 * 2),
@@ -127,11 +132,25 @@ pub fn load(a: Allocator, io: std.Io, dir: []const u8, layer: usize, devs: []Dev
 
 pub fn forward(d: *Dev, weights: Weights, s: Scratch, picks: *anyopaque, x: *anyopaque, rows: u32, first: i32, count: i32) !void {
     const k = d.tfq.?;
+    const grouped = rows > 4 and rows <= grouped_rows;
+    if (grouped) try d.launch(k.groups, .{ .x = 1 }, .{ picks, s.groups, rows * 9, first, count });
     for (0..3) |i| {
         const role: u32 = @intCast(i);
         const input = if (role == 2) s.activation else x;
         try d.launch(k.prepare, .{ .x = if (role == 2) 4 else 16, .y = rows * 9 }, .{ weights.data, weights.table, picks, input, s.codes, s.scales, first, count, role });
-        try d.launch(k.project, .{ .x = if (role == 2) 16 else 4, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.scales, s.gate, s.activation, s.down, first, count, role });
+        const groups: ze.GroupCount = .{ .x = if (role == 2) 16 else 4, .y = rows * 9 };
+        // Independent block dots retain their serial FP32 reduction order in the finish kernel.
+        if (rows <= 4 or grouped) {
+            const dots = ze.GroupCount{ .x = 64, .y = rows * 9 };
+            if (grouped) {
+                try d.launch(k.grouped_dot, dots, .{ weights.data, weights.table, picks, s.groups, s.codes, s.partials, first, count, role });
+            } else {
+                try d.launch(k.dot, dots, .{ weights.data, weights.table, picks, s.codes, s.partials, first, count, role });
+            }
+            try d.launch(k.finish, groups, .{ weights.data, weights.table, picks, s.partials, s.scales, s.gate, s.activation, s.down, first, count, role });
+        } else {
+            try d.launch(k.project, groups, .{ weights.data, weights.table, picks, s.codes, s.scales, s.gate, s.activation, s.down, first, count, role });
+        }
     }
 }
 

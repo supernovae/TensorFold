@@ -119,6 +119,19 @@ pub fn main(init: std.process.Init) !u8 {
     var omitted_shared = try @import("contract_tfqultra.zig").Combine.init(a, &dev, true);
     defer omitted_shared.deinit();
     try kernels.append(a, omitted_shared.kernel());
+    const split = @import("contract_tfqultra_decode.zig");
+    const cases = [_]struct { role: split.Role, fault: split.Fault }{
+        .{ .role = .gate, .fault = .none },       .{ .role = .up, .fault = .none },          .{ .role = .down, .fault = .none },
+        .{ .role = .gate, .fault = .zero_codes }, .{ .role = .down, .fault = .zero_scales }, .{ .role = .gate, .fault = .missing_groups },
+    };
+    var split_projections: [cases.len]split.Projection = undefined;
+    var nsplit: usize = 0;
+    defer for (split_projections[0..nsplit]) |*p| p.deinit();
+    for (&split_projections, cases) |*p, c| {
+        p.* = try split.Projection.init(a, &dev, c.role, c.fault);
+        nsplit += 1;
+        try kernels.append(a, p.kernel());
+    }
     var controls: [std.enums.values(controls_k.Which).len]controls_k.Control = undefined;
     for (&controls, std.enums.values(controls_k.Which)) |*x, w| x.* = try controls_k.Control.init(a, &dev, w);
     defer for (&controls) |*x| x.deinit();

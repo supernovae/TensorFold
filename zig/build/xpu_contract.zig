@@ -120,6 +120,7 @@ pub fn runner(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .link_libc = true,
         .imports = &.{
             .{ .name = "core", .module = core },
+            .{ .name = "tfq6_format", .module = b.createModule(.{ .root_source_file = b.path("zig/src/core/tfq6_format.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "xpu", .module = xpu },
             .{ .name = "ze", .module = ze },
             .{ .name = "xpu_contract_images", .module = images },
