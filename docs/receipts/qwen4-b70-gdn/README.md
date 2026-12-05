@@ -1,5 +1,7 @@
 # Four-B70 cold prefill
 
+The measurements below are from the original FP8 reader and GDN candidate. The staging rebase on upstream `038b7a6a9` still needs a fresh B70 contract and serving run.
+
 The official Qwen4 FP8 checkpoint ran at TP=4 with native W8A16 expert projections and Engram. Each server started with `XPU_FLASHNEXT_WARM=1 XPU_CHUNK=64 XPU_CHUNK_SOLO=2048`, `--context 65536 --parallel 4 --prompt-cache-gib 0` and no drafter. Each arm ran a 512-token warm-up, followed by one uncached request per measured length in ascending order. All 256-token continuations matched the original greedy reference and each other. Single observations do not establish a timing confidence interval.
 
 For each prompt length `n`, construct IDs with `[(j * 7919 + n * 17 + 13) % 200000 for j in range(n)]`. Send a streaming completion with temperature 0, seed 1234 and `max_tokens=256`. The client uses `tools/bench_concurrent.py` to time first-token arrival and hash token IDs. The JSON records full timing precision and the matched hashes. Effective prompt throughput is prompt length divided by client-observed TTFT.
@@ -15,7 +17,7 @@ For each prompt length `n`, construct IDs with `[(j * 7919 + n * 17 + 13) % 2000
 
 `tools/perf_receipt.py run` used the standard prompt pack, one mirrored ABBA block, the same four B70s, official FP8 weights and no drafter. Aggregate decode measured 76.724 → 77.551 tok/s, with 0.14% base-to-base variation. The seeded negative control diverged and the greedy token digests matched. Verify the raw receipt with `python3 tools/perf_receipt.py verify docs/receipts/qwen4-b70-gdn/perf-receipt.json --allow-no-speedup`.
 
-The strict PR verifier compares the named base with upstream main and enforces a short-prompt decode gain. Main cannot yet serve this FP8 checkpoint on Xe2. The base in the receipt is the FP8 reader parent. On the local checkout the strict check reported:
+The strict PR verifier compares the named base with upstream main and enforces a short-prompt decode gain. At the time of the original measurement, upstream main could not serve this FP8 checkpoint on Xe2. The base in the receipt is the FP8 reader parent. On the local checkout the strict check reported:
 
 ```text
 FAIL perf-receipt (1 error(s))
