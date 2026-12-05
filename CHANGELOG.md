@@ -4,6 +4,22 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- Validate qk-pack source tensor shapes before packing so malformed checkpoints fail with InvalidCheckpoint instead of reading out of bounds (#6131).
+
+- XPU: the published Qwen4-35B-A3B FP8 config is part of the host checks, and the checkpoint check lives in its own file (#6372).
+
+- Metal: Myelin (all off by default): `--myelin` searches exact-only Qwen3.8-27B lane-projection schedules and takes admin-only Open-Kernel installs, and `--myelin-day0` serves dense BF16 models that no engine claims, refusing what it does not implement.
+
+- rows: slice write-behind gathers under a per-file staging cap (#5457). Thanks to @devopsfortunato.
+
+
+
+- XPU: the experimental Qwen4 FP8 server shares plain decode across request lanes and can resume raw completion prefixes (#6426).
+
+- engines: check a TFQ5 header's u64 range sums without wrapping adds (#6072). Thanks to @joshuaswarren.
+
+- Fix zig_cache_restat --prune global cache root, parallelize CPU contract and AOT prefill sweeps, and shard slow host test suites (#6402).
+
 - server: POST /v1/slide/consolidate drops its body before refusing without --slide (#6459). Thanks to @leo-dcfa.
 
 - server: DELETE /v1/imprint/handover reads its body once (#6457). Thanks to @leo-dcfa.
@@ -48,6 +64,10 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 - The experimental Qwen4 FP8 XPU server shares plain decode across request lanes and can resume raw completion prefixes. (#6426).
 
 - XPU: opt-in Qwen4-35B-A3B TFQ Ultra 4.50 serving on one, two or four Arc Pro B70 cards with packed experts and Engram (#6454).
+- XPU: opt-in native serving of Qwen4-35B-A3B TFQ Pro 4.00 with the official packed experts on one, two or four Arc Pro B70 cards (#6464).
+- XPU: opt-in native serving of Qwen4-35B-A3B TFQ Balanced 3.00 with the official packed experts on one, two or four Arc Pro B70 cards (#6470).
+- XPU: opt-in native serving of Qwen4-35B-A3B TFQ Compact 2.50 with the official packed experts on one, two or four Arc Pro B70 cards (#6476).
+- XPU: opt-in native serving of Qwen4-35B-A3B TFQ Micro 2.00 with the official packed experts on one, two or four Arc Pro B70 cards (#6479).
 
 - Release notes for 1.3.10 in docs/releases/1.3.10.md (#6384).
 
