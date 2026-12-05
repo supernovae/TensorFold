@@ -370,7 +370,7 @@ pub fn Xpu(comptime S: type) type {
 
         fn firstRowFn(ptr: *anyopaque, s: *lanes.Stream) anyerror!lanes.LogprobRow {
             const self = of(ptr);
-            const first = if (self.drafting()) (self.lane_of.get(s) orelse return error.NoLogits).first_row else self.first_row;
+            const first = if (self.sequenceLanes()) (self.lane_of.get(s) orelse return error.NoLogits).first_row else self.first_row;
             return first orelse error.NoLogits;
         }
 
