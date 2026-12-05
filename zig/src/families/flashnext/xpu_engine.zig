@@ -25,6 +25,7 @@ pub const Options = struct {
     tp: usize = 4,
     mtp: bool = true,
     drafter: ?[]const u8 = null,
+    draft_peers: bool = false,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -46,6 +47,7 @@ pub const Engine = struct {
     load_seconds: f64,
     head: ?u8 = null,
     dflash: ?*dflash2.Draft = null,
+    draft_peers: [ld.max_tp]?*dflash2.Draft = @splat(null),
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
     m: struct { pos: u32 = 0 } = .{},
@@ -62,6 +64,15 @@ pub const Engine = struct {
         else
             null;
         errdefer if (drafter) |d| d.deinit();
+        var draft_peers: [ld.max_tp]?*dflash2.Draft = @splat(null);
+        errdefer for (draft_peers) |p| {
+            if (p) |d| d.deinit();
+        };
+        if (o.draft_peers) if (o.drafter) |path| {
+            for (1..runner.tp) |rk| {
+                draft_peers[rk] = try dflash2.Draft.init(gpa, io, &runner.devs[rk], runner.weights[rk].embed.w, dir, path);
+            }
+        };
 
         e.* = .{
             .gpa = gpa,
@@ -74,6 +85,7 @@ pub const Engine = struct {
             .load_seconds = nowSec() - t0,
             .head = if (runner.has_mtp or drafter != null) 1 else null,
             .dflash = drafter,
+            .draft_peers = draft_peers,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -81,6 +93,11 @@ pub const Engine = struct {
         e.seqs[0] = &e.own;
         e.r.bind(&e.own);
         return e;
+    }
+
+    pub fn proposeDflash(e: *Engine, requests: []const dflash2.Request) !void {
+        const root = e.dflash orelse return error.NoDraftHead;
+        try root.proposeOnPeers(e.draft_peers[0..e.r.tp], requests);
     }
 
     pub fn maxDrafts(e: *const Engine) u32 {
@@ -91,6 +108,7 @@ pub const Engine = struct {
         const gpa = e.gpa;
         e.r.own = e.own;
         e.r.cur = &e.r.own;
+        for (e.draft_peers) |p| if (p) |d| d.deinit();
         if (e.dflash) |d| d.deinit();
         e.r.deinit();
         gpa.destroy(e);
