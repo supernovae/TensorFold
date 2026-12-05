@@ -214,7 +214,7 @@ const stock_rules = [_]Rule{
     .{ .name = "XPU_MTP_DEPTH", .scope = .xpu, .kind = .u32, .min = 1, .max = 15, .forms = "a whole draft depth from 1 to 15 (default 6)" },
     .{ .name = "XPU_MTP_CONF", .scope = .xpu, .kind = .signed_real, .forms = "a finite cumulative log-probability cut (default -0.4)" },
     .{ .name = "XPU_CHUNK", .scope = .xpu, .kind = .u32, .min = 1, .max = 2048, .forms = "a whole busy prompt row count from 1 to 2048 (default 64)" },
-    .{ .name = "XPU_CHUNK_SOLO", .scope = .xpu, .kind = .u32, .min = 1, .max = 2048, .forms = "a whole solo prompt row count from busy to 2048 (default 2048)" },
+    .{ .name = "XPU_CHUNK_SOLO", .scope = .xpu, .kind = .u32, .min = 1, .max = 4096, .forms = "solo prompt rows from busy to 2048, or 4096 for Qwen4 FP8 (default 2048)" },
     .{ .name = "XPU_VERIFY_TEST", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (1 runs stand-in verify checks)" },
     .{ .name = "XPU_DFLASH2_BATCH_PEERS", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (distribute independent Qwen4 draft requests across XPU peers)" },
     .{ .name = "XPU_DFLASH2_VERIFY_NARROW", .scope = .xpu, .kind = .u32, .min = 0, .max = 3, .forms = "0 wide, 1 narrow mix, 2 narrow MoE, 3 narrow mix and MoE" },

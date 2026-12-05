@@ -303,7 +303,7 @@ pub const Engine = struct {
             const last = (t + n == prompt.len);
             if (e.dflash) |d| {
                 try e.forwardWithTaps(prompt[t .. t + n], true, if (last) .last else .none);
-                try d.absorbCapture(e.r.cur.slot, n, 0, t, n);
+                try d.absorbPrefill(e.r.cur.slot, t, n);
             } else try e.r.forwardPass(prompt[t .. t + n], true, if (last) .last else .none, save_dsts);
             e.m.pos = e.r.cur.pos;
             const absorb = if (last) n - 1 else n;

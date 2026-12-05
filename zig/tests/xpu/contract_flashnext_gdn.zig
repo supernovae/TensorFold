@@ -12,9 +12,11 @@ const served = [_]c.Shape{
     .{ .rows = 17, .n = 8, .k = 4 },
     .{ .rows = 64, .n = 8, .k = 4 },
     .{ .rows = 2048, .n = 8, .k = 4 },
+    .{ .rows = 4096, .n = 8, .k = 4 },
     .{ .rows = 17, .n = 16, .k = 8 },
     .{ .rows = 64, .n = 16, .k = 8 },
     .{ .rows = 2048, .n = 16, .k = 8 },
+    .{ .rows = 4096, .n = 16, .k = 8 },
 };
 
 pub const Gdn = struct {
@@ -79,7 +81,7 @@ pub const Gdn = struct {
     }
 
     pub fn prepare(self: *Gdn, shape: c.Shape, fill: g.Fill, seed: u64) !bool {
-        if (shape.rows == 0 or shape.rows > 2048 or shape.k * 2 != shape.n or (shape.n != 8 and shape.n != 16)) return false;
+        if (shape.rows == 0 or shape.rows > 4096 or shape.k * 2 != shape.n or (shape.n != 8 and shape.n != 16)) return false;
         self.rig.reset();
         self.shape = shape;
         const qn = shape.rows * shape.k * width;
