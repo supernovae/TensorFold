@@ -217,6 +217,7 @@ const stock_rules = [_]Rule{
     .{ .name = "XPU_CHUNK_SOLO", .scope = .xpu, .kind = .u32, .min = 1, .max = 2048, .forms = "a whole solo prompt row count from busy to 2048 (default 2048)" },
     .{ .name = "XPU_VERIFY_TEST", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (1 runs stand-in verify checks)" },
     .{ .name = "XPU_FLASHNEXT_WARM", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (0 skips host PLE warmup; 1 forces it)" },
+    .{ .name = "XPU_DFLASH2_PROFILE", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (synchronize and time the Qwen4 draft stages)" },
     .{ .name = "XPU_DFLASH2_HEAD_TP", .scope = .xpu, .kind = .flag, .forms = "0 or 1 (stripe the Qwen4 draft head across XPU ranks)" },
     .{ .name = "XPU_DEVICE_ID", .scope = .xpu, .kind = .positive, .base = 0, .forms = "a nonzero PCI device id in decimal or 0x hex" },
     .{ .name = "LFM3_FUSE", .scope = .xpu, .kind = .u32, .forms = "a whole fusion mask from 0 to 4294967295" },

@@ -166,11 +166,14 @@ pub const Engine = struct {
     }
 
     pub fn verifyRows(e: *Engine, ids: []const u32) !void {
+        const t0 = e.profileDraftTime();
         try e.forwardWithTaps(ids, false, .all);
         if (e.dflash) |d| try d.saveWindow(e.r.cur.slot, ids.len, 0, ids.len);
+        reportVerifyTime(t0, 1, ids.len);
     }
 
     pub fn verifyMulti(e: *Engine, slots_in: []const u32, wins: []const []const u32) !void {
+        const t0 = e.profileDraftTime();
         var sqs: [8]*Sequence = undefined;
         if (slots_in.len > sqs.len or slots_in.len != wins.len) return error.WindowTooWide;
         var total: usize = 0;
@@ -191,6 +194,15 @@ pub const Engine = struct {
                 first += ids.len;
             }
         }
+        reportVerifyTime(t0, slots_in.len, total);
+    }
+
+    fn profileDraftTime(e: *const Engine) u64 {
+        return if (e.dflash) |d| if (d.profile) nowNs() else 0 else 0;
+    }
+
+    fn reportVerifyTime(t0: u64, streams: usize, rows: usize) void {
+        if (t0 != 0) std.debug.print("dflash2 verify ns: {d} {d} {d} {d}\n", .{ t0, streams, rows, nowNs() - t0 });
     }
 
     pub fn keepRows(e: *Engine, c: u32) !void {

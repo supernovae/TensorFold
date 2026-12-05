@@ -88,6 +88,7 @@ pub const Draft = struct {
     fc: Projection = undefined,
     heads: [st.max_tp]Head = undefined,
     head_count: usize = 0,
+    profile: bool,
     selector: Projection = undefined,
     norm_in: *anyopaque = undefined,
     norm_out: *anyopaque = undefined,
@@ -117,6 +118,7 @@ pub const Draft = struct {
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, r: *Runner, target: []const u8, dir: []const u8, shard_head: bool) !*Draft {
         const d = &r.devs[0];
+        const profile = try @import("sys").environment.read(bool, "XPU_DFLASH2_PROFILE", false);
         if (!d.model.fp8) return error.DraftForAnotherTarget;
         const config_path = try std.fs.path.join(gpa, &.{ dir, "config.json" });
         defer gpa.free(config_path);
@@ -130,7 +132,7 @@ pub const Draft = struct {
         errdefer gpa.destroy(self);
         const host: *Host = @ptrCast(@alignCast(try d.g.hostAlloc(@sizeOf(Host))));
         errdefer d.g.free(host);
-        self.* = .{ .gpa = gpa, .io = io, .d = d, .file = try core.safetensors.File.open(gpa, io, file_path), .host = host, .embed = r.weights[0].embed.w };
+        self.* = .{ .gpa = gpa, .io = io, .d = d, .file = try core.safetensors.File.open(gpa, io, file_path), .host = host, .embed = r.weights[0].embed.w, .profile = profile };
         errdefer {
             self.freeDevice();
             self.file.close(io);
@@ -452,6 +454,8 @@ pub const Draft = struct {
     pub fn propose(self: *Draft, requests: []const Request) !void {
         if (requests.len == 0) return;
         if (requests.len > max_streams) return error.TooManyDraftStreams;
+        const now = @import("xpu_engine.zig").nowNs;
+        const t0 = if (self.profile) now() else 0;
         const rows = requests.len * block;
         for (requests, 0..) |r, i| {
             const s = try self.openSlot(r.slot);
@@ -472,7 +476,10 @@ pub const Draft = struct {
         for (&self.layers, 0..) |*l, i| try self.forwardLayer(l, i, rows);
         try self.rms(b.x, self.norm_out, b.norm, rows);
         try dense(d, self.selector, b.norm, b.selector, rows);
+        if (self.profile) try d.sync();
+        const t1 = if (self.profile) now() else 0;
         try self.projectHead(rows);
+        const t2 = if (self.profile) now() else 0;
         for (requests, 0..) |r, i| {
             var parent = r.pending;
             for (r.out, 1..) |*p, depth| {
@@ -480,6 +487,7 @@ pub const Draft = struct {
                 p.* = parent;
             }
         }
+        if (self.profile) std.debug.print("dflash2 stages ns: {d} {d} {d} {d} {d}\n", .{ t0, requests.len, t1 - t0, t2 - t1, now() - t2 });
     }
 
     /// A live causal mask, ring seam and GQA control with analytic f64 expectations.
