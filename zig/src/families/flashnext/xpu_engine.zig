@@ -27,6 +27,8 @@ pub const Options = struct {
     drafter: ?[]const u8 = null,
     draft_peers: bool = false,
     verify_narrow: u32 = 0,
+    wide_draft_verify: bool = false,
+    reuse_draft_sequences: bool = false,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -50,10 +52,13 @@ pub const Engine = struct {
     head: ?u8 = null,
     verify_audit_left: u32 = 10,
     verify_narrow: u32 = 0,
+    wide_draft_verify: bool = false,
     dflash: ?*dflash2.Draft = null,
     draft_peers: [ld.max_tp]?*dflash2.Draft = @splat(null),
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
+    idle_sequences: [dflash2.max_streams - 1]?*Sequence = @splat(null),
+    reuse_draft_sequences: bool = false,
     m: struct { pos: u32 = 0 } = .{},
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, o: Options) !*Engine {
@@ -91,6 +96,8 @@ pub const Engine = struct {
             .dflash = drafter,
             .draft_peers = draft_peers,
             .verify_narrow = o.verify_narrow,
+            .wide_draft_verify = o.wide_draft_verify,
+            .reuse_draft_sequences = o.reuse_draft_sequences and drafter != null,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -105,6 +112,10 @@ pub const Engine = struct {
         try root.proposeOnPeers(e.draft_peers[0..e.r.tp], requests);
     }
 
+    pub fn wideVerify(e: *const Engine) bool {
+        return e.wide_draft_verify and e.dflash != null;
+    }
+
     pub fn maxDrafts(e: *const Engine) u32 {
         return if (e.dflash != null) dflash2.block - 1 else e.mtp_drafts;
     }
@@ -115,6 +126,7 @@ pub const Engine = struct {
         e.r.cur = &e.r.own;
         for (e.draft_peers) |p| if (p) |d| d.deinit();
         if (e.dflash) |d| d.deinit();
+        for (e.idle_sequences) |slot| if (slot) |seq| e.r.freeSeq(seq);
         e.r.deinit();
         gpa.destroy(e);
     }
@@ -133,7 +145,10 @@ pub const Engine = struct {
 
     pub fn newSeq(e: *Engine) !*Sequence {
         for (1..e.seqs.len) |idx| if (e.seqs[idx] == null) {
-            const s = try e.r.newSeq();
+            // The prompt lane resets the sequence or restores a kept prefix before use.
+            const idle = if (idx <= e.idle_sequences.len) &e.idle_sequences[idx - 1] else null;
+            const s = if (idle) |slot| slot.* orelse try e.r.newSeq() else try e.r.newSeq();
+            if (idle) |slot| slot.* = null;
             s.slot = @intCast(idx);
             e.seqs[idx] = s;
             return s;
@@ -144,7 +159,13 @@ pub const Engine = struct {
     pub fn freeSeq(e: *Engine, s: *Sequence) void {
         if (s == &e.own) return;
         if (e.r.cur == s) e.bind(&e.own);
-        if (s.slot < e.seqs.len and e.seqs[s.slot] == s) e.seqs[s.slot] = null;
+        if (s.slot < e.seqs.len and e.seqs[s.slot] == s) {
+            e.seqs[s.slot] = null;
+            if (e.reuse_draft_sequences and s.slot > 0 and s.slot <= e.idle_sequences.len) {
+                e.idle_sequences[s.slot - 1] = s;
+                return;
+            }
+        }
         e.r.freeSeq(s);
     }
 

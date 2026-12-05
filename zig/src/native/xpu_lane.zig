@@ -89,8 +89,8 @@ pub fn Xpu(comptime S: type) type {
         }
 
         fn verifyBatchRows(self: *const Self) u32 {
-            if (comptime @hasDecl(S.Engine, "max_verify_batch_rows")) {
-                if (self.externalDraft()) return S.Engine.max_verify_batch_rows;
+            if (comptime @hasDecl(S.Engine, "wideVerify")) {
+                if (self.e.wideVerify()) return S.Engine.max_verify_batch_rows;
             }
             return max_rows;
         }
