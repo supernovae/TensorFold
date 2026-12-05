@@ -4,6 +4,15 @@ const std = @import("std");
 const exlr8_build = @import("exlr8.zig");
 const xpu_contract = @import("xpu_contract.zig");
 
+fn qwen4DraftConfig(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, core: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("zig/qwen4_dflash2_config.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "core", .module = core }},
+    });
+}
+
 /// ze.zig as its own module: the Qwen27 runner and the Nemotron runtime share one Level Zero table.
 fn zeModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("zig/src/xpu/ze.zig"), .target = target, .optimize = optimize, .link_libc = true });
@@ -163,6 +172,7 @@ pub fn steps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
         fn_runner.addImport("core", runner_core);
         fn_runner.addImport("ze", ze_mod);
         fn_runner.addImport("device_id", device_id_mod);
+        fn_runner.addImport("qwen4_dflash2_config", qwen4DraftConfig(b, target, optimize, runner_core));
         const fn_exe = b.addExecutable(.{ .name = "xpu-flashnext", .root_module = fn_runner });
         b.step("xpu-flashnext", "Build the Qwen3.8 Flash Next XPU TP={1,2,4} forward & MTP runner").dependOn(&b.addInstallArtifact(fn_exe, .{}).step);
     }
@@ -210,6 +220,7 @@ pub fn steps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
         flashnext.addImport("core", core);
         flashnext.addImport("ze", ze_mod);
         flashnext.addImport("device_id", device_id_mod);
+        flashnext.addImport("qwen4_dflash2_config", qwen4DraftConfig(b, target, optimize, core));
         engines.addImport("flashnext_xpu", flashnext);
         const gemma4 = b.createModule(.{ .root_source_file = b.path("zig/src/families/gemma4/xpu_engine.zig"), .target = target, .optimize = optimize, .link_libc = true });
         gemma4.addImport("xpu_gemma4_kernels", embedded_g4);
@@ -410,6 +421,7 @@ pub fn hostTests(b: *std.Build, step: *std.Build.Step) void {
     const device = b.createModule(.{ .root_source_file = b.path("zig/src/xpu/device_id.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{.{ .name = "ze", .module = ze }} });
     const qwen = b.createModule(.{ .root_source_file = b.path("zig/src/xpu/qwen27.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{ .{ .name = "ze", .module = ze }, .{ .name = "xpu_tp", .module = tp_host }, .{ .name = "core", .module = core }, .{ .name = "xpu_qwen27_kernels", .module = empty }, .{ .name = "device_id", .module = device } } });
     const fn_host = b.createModule(.{ .root_source_file = b.path("zig/src/families/flashnext/xpu_engine.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{ .{ .name = "ze", .module = ze }, .{ .name = "core", .module = core }, .{ .name = "xpu_tp", .module = tp_host }, .{ .name = "xpu_flashnext_kernels", .module = empty }, .{ .name = "device_id", .module = device } } });
+    fn_host.addImport("qwen4_dflash2_config", qwen4DraftConfig(b, host, .debug, core));
     const api = b.createModule(.{ .root_source_file = b.path("zig/src/core/engine_api.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{.{ .name = "lanes", .module = lanes }} });
     const sources = b.createModule(.{ .root_source_file = b.path("zig/src/native/draft_sources_xpu_test.zig"), .target = host, .optimize = .debug, .link_libc = true, .imports = &.{ .{ .name = "lanes", .module = lanes }, .{ .name = "engine_api", .module = api }, .{ .name = "xpu", .module = xpu }, .{ .name = "xpu_qwen27", .module = qwen }, .{ .name = "flashnext_xpu", .module = fn_host }, .{ .name = "nemotron_xpu", .module = mods.nemotron } } });
     const gemma_native = b.createModule(.{ .root_source_file = b.path("zig/src/families/gemma4/xpu_engine.zig"), .target = host, .link_libc = true });
@@ -480,6 +492,15 @@ pub fn hostTests(b: *std.Build, step: *std.Build.Step) void {
     const tail_tests = b.addRunArtifact(b.addTest(.{ .root_module = qwen, .filters = &.{"xpu prompt tail:"} }));
     b.step("test-qwen27-prompt-tail-xpu-host", "The XPU 27B layer-63 prompt-tail plan without devices").dependOn(&tail_tests.step);
     step.dependOn(&tail_tests.step);
+    const qwen4_inspect = b.createModule(.{
+        .root_source_file = b.path("zig/qwen4_dflash2_host.zig"),
+        .target = host,
+        .optimize = .ReleaseSafe,
+        .imports = &.{.{ .name = "core", .module = core }},
+    });
+    const qwen4_check = b.addExecutable(.{ .name = "tf-qwen4-dflash2-inspect", .root_module = qwen4_inspect });
+    b.step("qwen4-dflash2-inspect", "Validate Qwen4 FP8 and causal DFlash2 checkpoint headers on the host")
+        .dependOn(&b.addInstallArtifact(qwen4_check, .{}).step);
     const fn_tests = b.addRunArtifact(b.addTest(.{ .root_module = fn_host }));
     b.step("test-flashnext-xpu-host", "The XPU Flash Next TP sharding, token-id bounds, and PLE hash checks without devices").dependOn(&fn_tests.step);
     step.dependOn(&fn_tests.step);
