@@ -120,12 +120,14 @@ pub fn steps(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
         "pub const flashnext_fp8 align(8) = @embedFile(\"flashnext_fp8.bin\").*;"
     else
         "pub const flashnext_fp8 = [_]u8{};";
+    const check_indices = b.option(bool, "xpu-qsa-check-indices", "Recompute the selected indices on each consuming XPU rank") orelse false;
     const embedded_fn = b.createModule(.{ .root_source_file = files.add("xpu_flashnext_kernels.zig", b.fmt(
         \\pub const flashnext align(8) = @embedFile("flashnext.bin").*;
         \\{s}
+        \\pub const check_qsa_indices = {};
         \\pub const tp align(8) = @embedFile("tp.bin").*;
         \\
-    , .{fp8_image})) });
+    , .{ fp8_image, check_indices })) });
     const ze_mod = zeModule(b, target, optimize);
     const tp_mod = b.createModule(.{ .root_source_file = b.path("zig/src/xpu/tp.zig"), .target = target, .optimize = optimize, .link_libc = true });
     const device_id_mod = b.createModule(.{ .root_source_file = b.path("zig/src/xpu/device_id.zig"), .target = target, .optimize = optimize, .link_libc = true, .imports = &.{.{ .name = "ze", .module = ze_mod }} });

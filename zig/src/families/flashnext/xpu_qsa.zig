@@ -1,4 +1,6 @@
 //! Sparse attention over a rank's query heads and row-sharded Qwen4 prefill indices.
+const std = @import("std");
+const images = @import("xpu_flashnext_kernels");
 const ld = @import("xpu_load.zig");
 const ops = @import("xpu_ops.zig");
 const Runner = @import("xpu_forward.zig").Runner;
@@ -8,7 +10,13 @@ const eps = ld.eps;
 const off = ld.off;
 const index_ratio = ld.index_ratio;
 const tile = ld.attn_tile_rows;
-const tile_bytes = tile * (ld.index_idw + 2) * @sizeOf(u32);
+const exchange = @import("xpu_qsa_exchange.zig");
+const tile_bytes = exchange.tile_bytes;
+const tileOffset = exchange.tileOffset;
+pub const shardBytes = exchange.shardBytes;
+comptime {
+    if (tile != exchange.tile_rows or ld.index_idw != exchange.id_width) @compileError("QSA exchange shape differs from selector");
+}
 
 const Index = struct {
     ids: *anyopaque,
@@ -24,19 +32,6 @@ const Index = struct {
         return .{ .ids = p, .nkr = counts, .spr = off(counts, tile * 4) };
     }
 };
-
-// A complete tile belongs to one rank. Its slot can be reused after the layer's output all-reduce.
-fn tileOffset(row: usize, tp: usize) usize {
-    return row / (tile * tp) * tile_bytes;
-}
-
-fn ownerTiles(rows: usize, tp: usize) usize {
-    return (rows + tile * tp - 1) / (tile * tp);
-}
-
-pub fn shardBytes(rows: usize, tp: usize) usize {
-    return (ownerTiles(rows, tp) + 1) * tile_bytes;
-}
 
 pub fn useShards(r: *const Runner, pos: usize, rows: usize) bool {
     // The replicated indexer is cheaper than exchanging its results on short prefixes.
@@ -126,21 +121,7 @@ pub fn attnRank(r: *Runner, rk: usize, lw: *const LayerW, kc: *anyopaque, vc: *a
     try ops.outputPartials(r, rk, lw.out, r.acts[rk].agated, out_f32, rows);
 }
 
-extern "c" fn getenv(key: [*:0]const u8) ?[*:0]const u8;
-const std = @import("std");
-const ze = @import("ze");
-
-fn copyPeer(dev: *ld.Dev, dst: *anyopaque, src: *anyopaque, bytes: usize) !void {
-    var event: ze.H = null;
-    if (dev.qsa_timing) |p| {
-        event = p.events[p.used];
-        p.kind[p.used] = 5;
-        p.used += 1;
-    }
-    try ze.check(dev.g.api.zeCommandListAppendMemoryCopy(dev.list, dst, src, bytes, event, 0, null));
-}
-
-fn compare(r: *Runner, rk: usize, pool: *anyopaque, pos: usize, row: usize, sub: usize, received: *anyopaque, host: *anyopaque) !usize {
+fn compareTile(r: *Runner, rk: usize, pool: *anyopaque, pos: usize, row: usize, sub: usize, received: *anyopaque, host: *anyopaque) !usize {
     const dev = &r.devs[rk];
     const oracle = Index.local(&r.acts[rk]);
     try select(r, rk, pool, pos, row, sub, oracle);
@@ -167,30 +148,28 @@ fn compare(r: *Runner, rk: usize, pool: *anyopaque, pos: usize, row: usize, sub:
 
 pub fn prefill(r: *Runner, layer: usize, pos: usize, rows: usize) !void {
     const ai = ld.attnIndex(layer);
-    const audit = getenv("TF_QSA_COMPARE") != null;
-    const host = if (audit) try r.devs[0].g.hostAlloc(tile_bytes * 2) else null;
+    const audit = @hasDecl(images, "check_qsa_indices") and images.check_qsa_indices;
+    const host: ?*anyopaque = if (audit) try r.devs[0].g.hostAlloc(tile_bytes * 2) else null;
     defer if (host) |ptr| r.devs[0].g.free(ptr);
     var checked: usize = 0;
+    var shards: [ld.max_tp]*anyopaque = undefined;
     for (0..r.tp) |rk| {
         const rs = &r.cur.ranks[rk];
         try prepare(r, rk, &r.weights[rk].layers[layer], rs.kc[ai], rs.vc[ai], rs.ikc[ai], rs.pooled[ai], pos, rows);
+        shards[rk] = r.acts[rk].qsa_shard.?;
         var row = rk * tile;
         while (row < rows) : (row += tile * r.tp) {
-            const dst = off(r.acts[rk].qsa_shard.?, tileOffset(row, r.tp));
+            const dst = off(shards[rk], tileOffset(row, r.tp));
             try select(r, rk, rs.pooled[ai], pos, row, @min(tile, rows - row), Index.at(dst));
         }
     }
     try r.comm.barrier(r.gpus[0..r.tp], r.lists[0..r.tp]);
     for (0..r.tp) |rk| {
         const rs = &r.cur.ranks[rk];
-        const scratch = off(r.acts[rk].qsa_shard.?, ownerTiles(r.chunk_cap, r.tp) * tile_bytes);
         var row: usize = 0;
         while (row < rows) : (row += tile) {
-            const owner = row / tile % r.tp;
-            const src = off(r.acts[owner].qsa_shard.?, tileOffset(row, r.tp));
-            const dst = if (rk == owner) src else scratch;
-            if (rk != owner) try copyPeer(&r.devs[rk], dst, src, tile_bytes);
-            if (host) |ptr| checked += try compare(r, rk, rs.pooled[ai], pos, row, @min(tile, rows - row), dst, ptr);
+            const dst = try exchange.pull(&r.devs[rk], shards[0..r.tp], rk, row, r.chunk_cap);
+            if (host) |ptr| checked += try compareTile(r, rk, rs.pooled[ai], pos, row, @min(tile, rows - row), dst, ptr);
             try attend(r, rk, rs.kc[ai], rs.vc[ai], pos, row, @min(tile, rows - row), Index.at(dst));
         }
         try ops.outputPartials(r, rk, r.weights[rk].layers[layer].out, r.acts[rk].agated, r.comm.currentSendBuf(rk), rows);
