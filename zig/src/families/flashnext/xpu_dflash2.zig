@@ -387,6 +387,41 @@ pub const Draft = struct {
 
     pub fn propose(self: *Draft, requests: []const Request) !void {
         if (requests.len == 0) return;
+        try self.queueProposals(requests);
+        try self.readProposals(requests);
+    }
+
+    pub fn proposeOnPeers(root: *Draft, peers: []const ?*Draft, requests: []const Request) !void {
+        if (requests.len <= 1 or peers.len <= 1 or peers[1] == null) return root.propose(requests);
+        if (requests.len > max_streams) return error.TooManyDraftStreams;
+        var batches: [st.max_tp][max_streams]Request = undefined;
+        var counts: [st.max_tp]usize = @splat(0);
+        for (requests, 0..) |request, i| {
+            const rk = i % peers.len;
+            batches[rk][counts[rk]] = request;
+            counts[rk] += 1;
+        }
+        errdefer for (peers, 0..) |peer, rk| {
+            if (counts[rk] > 0) (peer orelse root).d.sync() catch {};
+        };
+        for (peers, 0..) |peer, rk| {
+            if (counts[rk] == 0) continue;
+            const draft = peer orelse root;
+            const batch = batches[rk][0..counts[rk]];
+            if (peer != null) for (batch) |request| {
+                const from = root.slots[request.slot] orelse return error.InvalidDraftBlock;
+                const to = try draft.openSlot(request.slot);
+                try draft.d.copy(to.ring, from.ring, ring_bytes);
+                to.end = from.end;
+            };
+            try draft.queueProposals(batch);
+        }
+        for (peers, 0..) |peer, rk| {
+            if (counts[rk] > 0) try (peer orelse root).readProposals(batches[rk][0..counts[rk]]);
+        }
+    }
+
+    fn queueProposals(self: *Draft, requests: []const Request) !void {
         if (requests.len > max_streams) return error.TooManyDraftStreams;
         const rows = requests.len * block;
         for (requests, 0..) |r, i| {
@@ -413,7 +448,10 @@ pub const Draft = struct {
         try d.copy(&self.host.values, b.values, rows * tiles * top * 4);
         try d.copy(&self.host.indices, b.indices, rows * tiles * top * 4);
         try d.copy(&self.host.selector, b.selector, rows * rank * 2);
-        try d.sync();
+    }
+
+    fn readProposals(self: *Draft, requests: []const Request) !void {
+        try self.d.sync();
         for (requests, 0..) |r, i| {
             var parent = r.pending;
             for (r.out, 1..) |*p, depth| {
