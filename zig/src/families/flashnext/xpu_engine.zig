@@ -440,6 +440,7 @@ pub const Engine = struct {
 
 test {
     _ = @import("xpu_dflash2_taps.zig");
+    _ = @import("xpu_qsa.zig");
 }
 
 test "flashnext xpu: TP={1,2,4} sharding geometry and invalid degree refusal" {
