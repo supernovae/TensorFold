@@ -135,26 +135,7 @@ pub const Runner = struct {
         for (0..tp) |rk| {
             r.acts[rk] = try st.allocRankActs(&r.devs[rk], shp, rk, chunk_cap, nb_max, r.draft_ids.len, r.has_mtp);
         }
-        if (model.format == .tfq_ultra and tp > 1) {
-            for (r.devs[0..tp], 0..) |*d, rank| {
-                for (r.acts[0..tp], 0..) |*a, owner| {
-                    if (rank != owner) try d.g.makeResident(a.tfq.?.down, chunk_cap * 9 * model.hidden * 2);
-                }
-            }
-        }
-        for (r.acts[0..tp], 0..) |a, owner| if (a.qsa_shard) |shard| {
-            for (0..tp) |rk| if (rk != owner) try r.devs[rk].g.makeResident(shard, qsa.shardBytes(chunk_cap, tp));
-        };
-        // Make shard_logits and shard_dlogits P2P-resident on Rank 0 for cross-GPU DMA gather!
-        if (tp > 1) {
-            for (1..tp) |rk| {
-                try r.devs[0].g.makeResident(r.acts[rk].shard_logits, max_verify_rows * shp.vocab_per * 2);
-                if (r.has_mtp) {
-                    const sl = shp.draftSlice(rk, r.draft_ids.len);
-                    if (sl.len > 0) try r.devs[0].g.makeResident(r.acts[rk].shard_dlogits.?, sl.len * 2);
-                }
-            }
-        }
+        try st.makePeerReadsResident(r);
         for (0..tp) |rk| r.gpus[rk] = r.devs[rk].g;
 
         // Allocate built-in `own` sequence

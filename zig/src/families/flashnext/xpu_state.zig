@@ -147,6 +147,31 @@ pub const RankActs = struct {
     row_f32: ?*anyopaque = null, // [vocab] f32
 };
 
+pub fn makePeerReadsResident(r: *Runner) !void {
+    const tp = r.tp;
+    const shp = r.shp;
+    if (shp.model.format == .tfq_ultra and tp > 1) {
+        for (r.devs[0..tp], 0..) |*d, rank| {
+            for (r.acts[0..tp], 0..) |*a, owner| {
+                if (rank != owner) try d.g.makeResident(a.tfq.?.down, r.chunk_cap * 9 * shp.model.hidden * 2);
+            }
+        }
+    }
+    for (r.acts[0..tp], 0..) |a, owner| if (a.qsa_shard) |shard| {
+        for (0..tp) |rk| if (rk != owner) try r.devs[rk].g.makeResident(shard, @import("xpu_qsa_exchange.zig").shardBytes(r.chunk_cap, tp));
+    };
+    // Rank zero gathers vocabulary shards from its peers.
+    if (tp > 1) {
+        for (1..tp) |rk| {
+            try r.devs[0].g.makeResident(r.acts[rk].shard_logits, max_verify_rows * shp.vocab_per * 2);
+            if (r.has_mtp) {
+                const sl = shp.draftSlice(rk, r.draft_ids.len);
+                if (sl.len > 0) try r.devs[0].g.makeResident(r.acts[rk].shard_dlogits.?, sl.len * 2);
+            }
+        }
+    }
+}
+
 pub fn allocHostSlice(comptime T: type, d0: *Dev, gpus: []ze.Gpu, count: usize) ![]T {
     const bytes = @max(count * @sizeOf(T), 64);
     const ptr = try d0.g.hostAlloc(bytes);
