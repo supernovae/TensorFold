@@ -34,7 +34,7 @@ pub const ple_layer: usize = 1;
 pub const ple_tail_n: usize = 9;
 pub const gdn_taps: usize = 4;
 pub const max_tp: usize = 4;
-pub const max_verify_rows: usize = 16;
+pub const max_verify_rows: usize = 32;
 pub const chunk_rows: usize = 64;
 pub const default_solo_rows: usize = 2048;
 pub const max_chunk_rows: usize = 2048;
@@ -186,6 +186,7 @@ pub const Dev = struct {
     staging: []u8 = &.{},
     staging_used: usize = 0,
     allocated: usize = 0,
+    verify_narrow: u32 = 0,
 
     pub fn initFromGpu(g: ze.Gpu, model: geometry.Shape) !Dev {
         var d: Dev = .{ .model = model, .g = g, .list = null, .k = undefined };

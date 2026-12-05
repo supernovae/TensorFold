@@ -93,7 +93,7 @@ pub fn hcReadout(d: *Dev, a: *RankActs, hc: HcW, h_ptr: *anyopaque, br_ptr: *any
     try d.launch(d.k.hc_writeback_norm, .{ .x = 4, .y = @intCast(rows) }, .{ h_ptr, br_ptr, inj_in, hc.scale, a.norm, eps, has_br });
     const ndn_i: i32 = @intCast(hc.n_down);
     const r_i: i32 = @intCast(rows);
-    if (rows <= 16) {
+    if (rows <= 16 or (d.verify_narrow & 1) != 0) {
         try d.launch(d.k.hc_down_1, .{ .x = @intCast((hc.n_down + 15) / 16), .y = @intCast(rows) }, .{
             a.norm, hc.down.w.?, hc.down.s, hc.down.b, a.act, a.inj, ndn_i, hc.has_inj,
         });
@@ -209,9 +209,10 @@ pub fn moeRank(r: *Runner, rk: usize, lw: *const LayerW, rows: usize, out_f32: *
     const r_i: i32 = @intCast(rows);
     const first_e: i32 = @intCast(rk * shp.local_e);
     const local_e: i32 = @intCast(shp.local_e);
+    const narrow = rows <= 16 or (d.verify_narrow & 2) != 0;
     const sh_w_i: i32 = @intCast(shp.sh_w);
 
-    if (rows <= 16) {
+    if (narrow) {
         try d.launch(d.k.router_1, .{ .x = d.model.experts / 16 + 1, .y = @intCast(rows) }, .{ a.mixed, lw.router, a.router_l });
     } else {
         try d.launch(d.k.router_mm, .{ .x = d.model.experts / 64 + 1, .y = @intCast((rows + 31) / 32) }, .{ a.mixed, lw.router, a.router_l, r_i });
@@ -219,7 +220,7 @@ pub fn moeRank(r: *Runner, rk: usize, lw: *const LayerW, rows: usize, out_f32: *
     try d.launch(d.k.route_topk, .{ .x = @intCast(rows) }, .{ a.router_l, a.picks, a.wts });
     try d.launch(d.k.moe_compact, .{ .x = 1 }, .{ a.picks, a.active, a.exp_grp, a.n_act, a.row_list, r_i, first_e, local_e });
 
-    if (rows <= 16) {
+    if (narrow) {
         const max_p: u32 = @intCast(rows * @min(d.model.topk, shp.local_e));
         try d.launch(d.k.moe_up_1, .{ .x = d.model.expert_width / 16, .y = max_p }, .{
             a.mixed, a.active, a.n_act, lw.routed_gate.w.?, lw.routed_gate.s, lw.routed_gate.b, lw.routed_up.w.?, lw.routed_up.s, lw.routed_up.b, a.moe_act,
@@ -238,7 +239,7 @@ pub fn moeRank(r: *Runner, rk: usize, lw: *const LayerW, rows: usize, out_f32: *
     }
 
     if (shp.sh_w > 0) {
-        if (rows <= 16) {
+        if (narrow) {
             try d.launch(d.k.moe_sh_up_1, .{ .x = @intCast(shp.sh_w / 16), .y = @intCast(rows) }, .{
                 a.mixed, lw.shared_gate.w.?, lw.shared_gate.s, lw.shared_gate.b, lw.shared_up.w.?, lw.shared_up.s, lw.shared_up.b, a.sh_act, sh_w_i,
             });
