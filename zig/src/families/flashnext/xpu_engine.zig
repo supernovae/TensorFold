@@ -26,6 +26,8 @@ pub const Options = struct {
     mtp: bool = true,
     drafter: ?[]const u8 = null,
     draft_peers: bool = false,
+    draft_delta: bool = false,
+    draft_audit: bool = false,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,
@@ -48,6 +50,9 @@ pub const Engine = struct {
     head: ?u8 = null,
     dflash: ?*dflash2.Draft = null,
     draft_peers: [ld.max_tp]?*dflash2.Draft = @splat(null),
+    draft_delta: bool = false,
+    draft_audit: bool = false,
+    draft_samples: usize = 0,
     own: fwd.Seq = undefined,
     seqs: [64]?*fwd.Seq = @splat(null),
     m: struct { pos: u32 = 0 } = .{},
@@ -86,6 +91,8 @@ pub const Engine = struct {
             .head = if (runner.has_mtp or drafter != null) 1 else null,
             .dflash = drafter,
             .draft_peers = draft_peers,
+            .draft_delta = o.draft_delta,
+            .draft_audit = o.draft_audit,
             .own = runner.own,
             .m = .{ .pos = 0 },
         };
@@ -97,7 +104,13 @@ pub const Engine = struct {
 
     pub fn proposeDflash(e: *Engine, requests: []const dflash2.Request) !void {
         const root = e.dflash orelse return error.NoDraftHead;
-        try root.proposeOnPeers(e.draft_peers[0..e.r.tp], requests);
+        const timed = e.draft_audit and requests.len == 4 and requests[0].start >= 16396 and e.draft_samples < 10;
+        const begin = if (timed) nowNs() else 0;
+        const copied = try root.proposeOnPeers(e.draft_peers[0..e.r.tp], requests, e.draft_delta);
+        if (timed) {
+            e.draft_samples += 1;
+            std.debug.print("PROPOSE4 ns={d} transferred={d} delta={} peers={}\n", .{ nowNs() - begin, copied, e.draft_delta, e.draft_peers[1] != null });
+        }
     }
 
     pub fn maxDrafts(e: *const Engine) u32 {

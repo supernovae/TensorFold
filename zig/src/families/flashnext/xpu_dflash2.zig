@@ -48,7 +48,13 @@ const Layer = struct {
 };
 
 const DeviceBuffer = struct { ptr: *anyopaque, bytes: usize };
-const Slot = struct { ring: *anyopaque, taps: *anyopaque, end: usize = 0 };
+const Slot = struct {
+    ring: *anyopaque,
+    taps: *anyopaque,
+    end: usize = 0,
+    generation: u64 = 0,
+    mirrored: ?u64 = null,
+};
 pub const Request = struct { slot: u32, pending: u32, start: usize, out: []u32 };
 pub const Cache = struct { ring: *anyopaque };
 pub const cache_bytes = ring_bytes;
@@ -277,7 +283,10 @@ pub const Draft = struct {
     }
 
     pub fn reset(self: *Draft, id: u32) void {
-        if (self.slots[id]) |*s| s.end = 0;
+        if (self.slots[id]) |*s| {
+            s.end = 0;
+            s.generation +%= 1;
+        }
     }
 
     pub fn save(self: *Draft, id: u32, at: usize) !Cache {
@@ -295,6 +304,7 @@ pub const Draft = struct {
         try self.d.copy(s.ring, kept.ring, cache_bytes);
         try self.d.sync();
         s.end = at;
+        s.generation +%= 1;
     }
 
     pub fn drop(self: *Draft, kept: Cache) void {
@@ -391,8 +401,11 @@ pub const Draft = struct {
         try self.readProposals(requests);
     }
 
-    pub fn proposeOnPeers(root: *Draft, peers: []const ?*Draft, requests: []const Request) !void {
-        if (requests.len <= 1 or peers.len <= 1 or peers[1] == null) return root.propose(requests);
+    pub fn proposeOnPeers(root: *Draft, peers: []const ?*Draft, requests: []const Request, delta: bool) !usize {
+        if (requests.len <= 1 or peers.len <= 1 or peers[1] == null) {
+            try root.propose(requests);
+            return 0;
+        }
         if (requests.len > max_streams) return error.TooManyDraftStreams;
         var batches: [st.max_tp][max_streams]Request = undefined;
         var counts: [st.max_tp]usize = @splat(0);
@@ -404,6 +417,7 @@ pub const Draft = struct {
         errdefer for (peers, 0..) |peer, rk| {
             if (counts[rk] > 0) (peer orelse root).d.sync() catch {};
         };
+        var transferred: usize = 0;
         for (peers, 0..) |peer, rk| {
             if (counts[rk] == 0) continue;
             const draft = peer orelse root;
@@ -411,14 +425,32 @@ pub const Draft = struct {
             if (peer != null) for (batch) |request| {
                 const from = root.slots[request.slot] orelse return error.InvalidDraftBlock;
                 const to = try draft.openSlot(request.slot);
-                try draft.d.copy(to.ring, from.ring, ring_bytes);
-                to.end = from.end;
+                transferred += try draft.mirrorRing(to, from, delta);
             };
             try draft.queueProposals(batch);
         }
         for (peers, 0..) |peer, rk| {
             if (counts[rk] > 0) try (peer orelse root).readProposals(batches[rk][0..counts[rk]]);
         }
+        return transferred;
+    }
+
+    fn mirrorRing(self: *Draft, to: *Slot, from: Slot, delta: bool) !usize {
+        const committed = from.end -| to.end;
+        const use_delta = delta and to.mirrored == from.generation and to.end <= from.end and committed < ring_rows;
+        if (use_delta) {
+            const row = to.end % ring_rows;
+            const until_wrap = @min(committed, ring_rows - row);
+            if (committed != 0) for (0..layers_n * 2) |plane| {
+                const base = plane * ring_rows * kv * 2;
+                const offset = base + row * kv * 2;
+                try self.d.copy(off(to.ring, offset), off(from.ring, offset), until_wrap * kv * 2);
+                try self.d.copy(off(to.ring, base), off(from.ring, base), (committed - until_wrap) * kv * 2);
+            };
+        } else try self.d.copy(to.ring, from.ring, ring_bytes);
+        to.end = from.end;
+        to.mirrored = from.generation;
+        return if (use_delta) committed * layers_n * 2 * kv * 2 else ring_bytes;
     }
 
     fn queueProposals(self: *Draft, requests: []const Request) !void {
