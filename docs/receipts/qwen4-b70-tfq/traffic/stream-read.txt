@@ -1,0 +1,16 @@
+rank=0 groups=64 median_GBps=596.04 min=593.77 max=598.12
+rank=0 groups=128 median_GBps=597.77 min=579.42 max=601.40
+rank=0 groups=256 median_GBps=599.86 min=598.53 max=600.90
+rank=0 groups=512 median_GBps=597.49 min=595.15 max=597.84
+rank=1 groups=64 median_GBps=594.73 min=590.04 max=597.91
+rank=1 groups=128 median_GBps=596.39 min=579.75 max=602.10
+rank=1 groups=256 median_GBps=600.21 min=599.02 max=600.69
+rank=1 groups=512 median_GBps=596.73 min=595.42 max=598.39
+rank=2 groups=64 median_GBps=595.01 min=591.19 max=595.56
+rank=2 groups=128 median_GBps=595.90 min=579.55 max=601.96
+rank=2 groups=256 median_GBps=600.41 min=599.30 max=600.69
+rank=2 groups=512 median_GBps=597.15 min=594.25 max=598.18
+rank=3 groups=64 median_GBps=596.94 min=592.48 max=599.02
+rank=3 groups=128 median_GBps=598.88 min=579.75 max=601.82
+rank=3 groups=256 median_GBps=600.48 min=599.37 max=600.83
+rank=3 groups=512 median_GBps=596.59 min=594.39 max=598.12

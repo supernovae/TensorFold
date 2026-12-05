@@ -1,0 +1,212 @@
+{
+  "Ultra-4.50": {
+    "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw@76b5c11840f0abd833ff81c7cdd431837a848249",
+    "dense_bytes": {
+      "gdn": 2013265920,
+      "qsa_query": 335544320,
+      "hypermix": 671088640,
+      "vocabulary": 1017118720
+    },
+    "tp": {
+      "1": {
+        "selected_dense_per_rank": 4037017600.0,
+        "expected_routed_by_rank": [
+          571379712.0
+        ],
+        "shared_per_rank": 95001600,
+        "busiest_rank_bytes": 4703398912.0,
+        "busiest_ms_at_600GBs": 7.838998186666666
+      },
+      "2": {
+        "selected_dense_per_rank": 3528458240.0,
+        "expected_routed_by_rank": [
+          285437952.0,
+          285941760.0
+        ],
+        "shared_per_rank": 95001600,
+        "busiest_rank_bytes": 3909401600.0,
+        "busiest_ms_at_600GBs": 6.515669333333333
+      },
+      "4": {
+        "selected_dense_per_rank": 3274178560.0,
+        "expected_routed_by_rank": [
+          142942208.0,
+          142495744.0,
+          142925824.0,
+          143015936.0
+        ],
+        "shared_per_rank": 95001600,
+        "busiest_rank_bytes": 3512196096.0,
+        "busiest_ms_at_600GBs": 5.85366016
+      }
+    }
+  },
+  "Pro-4.00": {
+    "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Pro-4.00bpw@99f12739d577ac9166bbcf561efcfced893e08e8",
+    "dense_bytes": {
+      "gdn": 2013265920,
+      "qsa_query": 335544320,
+      "hypermix": 671088640,
+      "vocabulary": 1017118720
+    },
+    "tp": {
+      "1": {
+        "selected_dense_per_rank": 4037017600.0,
+        "expected_routed_by_rank": [
+          508465152.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 4632620032.0,
+        "busiest_ms_at_600GBs": 7.721033386666667
+      },
+      "2": {
+        "selected_dense_per_rank": 3528458240.0,
+        "expected_routed_by_rank": [
+          254070784.0,
+          254394368.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 3869989888.0,
+        "busiest_ms_at_600GBs": 6.449983146666667
+      },
+      "4": {
+        "selected_dense_per_rank": 3274178560.0,
+        "expected_routed_by_rank": [
+          127258624.0,
+          126812160.0,
+          127162368.0,
+          127232000.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 3488574464.0,
+        "busiest_ms_at_600GBs": 5.814290773333333
+      }
+    }
+  },
+  "Balanced-3.00": {
+    "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Balanced-3.00bpw@c5c356b68a7dbffe58296b0730cc1ff3c1ec04d2",
+    "dense_bytes": {
+      "gdn": 2013265920,
+      "qsa_query": 335544320,
+      "hypermix": 671088640,
+      "vocabulary": 1017118720
+    },
+    "tp": {
+      "1": {
+        "selected_dense_per_rank": 4037017600.0,
+        "expected_routed_by_rank": [
+          382636032.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 4506790912.0,
+        "busiest_ms_at_600GBs": 7.511318186666666
+      },
+      "2": {
+        "selected_dense_per_rank": 3528458240.0,
+        "expected_routed_by_rank": [
+          191088640.0,
+          191547392.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 3807142912.0,
+        "busiest_ms_at_600GBs": 6.345238186666666
+      },
+      "4": {
+        "selected_dense_per_rank": 3274178560.0,
+        "expected_routed_by_rank": [
+          95782912.0,
+          95305728.0,
+          95748096.0,
+          95799296.0
+        ],
+        "shared_per_rank": 87137280,
+        "busiest_rank_bytes": 3457115136.0,
+        "busiest_ms_at_600GBs": 5.76185856
+      }
+    }
+  },
+  "Compact-2.50": {
+    "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Compact-2.50bpw@d0e0ddbc4cac114a43f31f6e63037d1aa27c451a",
+    "dense_bytes": {
+      "gdn": 2013265920,
+      "qsa_query": 335544320,
+      "hypermix": 671088640,
+      "vocabulary": 1017118720
+    },
+    "tp": {
+      "1": {
+        "selected_dense_per_rank": 4037017600.0,
+        "expected_routed_by_rank": [
+          319721472.0
+        ],
+        "shared_per_rank": 79272960,
+        "busiest_rank_bytes": 4436012032.0,
+        "busiest_ms_at_600GBs": 7.393353386666667
+      },
+      "2": {
+        "selected_dense_per_rank": 3528458240.0,
+        "expected_routed_by_rank": [
+          159715328.0,
+          160006144.0
+        ],
+        "shared_per_rank": 79272960,
+        "busiest_rank_bytes": 3767737344.0,
+        "busiest_ms_at_600GBs": 6.27956224
+      },
+      "4": {
+        "selected_dense_per_rank": 3274178560.0,
+        "expected_routed_by_rank": [
+          80029696.0,
+          79685632.0,
+          79958016.0,
+          80048128.0
+        ],
+        "shared_per_rank": 79272960,
+        "busiest_rank_bytes": 3433499648.0,
+        "busiest_ms_at_600GBs": 5.722499413333333
+      }
+    }
+  },
+  "Micro-2.00": {
+    "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Micro-2.00bpw@4af0201b33ef8c7b49cba7675bf9d240553a2b5f",
+    "dense_bytes": {
+      "gdn": 2013265920,
+      "qsa_query": 335544320,
+      "hypermix": 671088640,
+      "vocabulary": 1017118720
+    },
+    "tp": {
+      "1": {
+        "selected_dense_per_rank": 4037017600.0,
+        "expected_routed_by_rank": [
+          256806912.0
+        ],
+        "shared_per_rank": 71408640,
+        "busiest_rank_bytes": 4365233152.0,
+        "busiest_ms_at_600GBs": 7.275388586666667
+      },
+      "2": {
+        "selected_dense_per_rank": 3528458240.0,
+        "expected_routed_by_rank": [
+          128335872.0,
+          128471040.0
+        ],
+        "shared_per_rank": 71408640,
+        "busiest_rank_bytes": 3728337920.0,
+        "busiest_ms_at_600GBs": 6.213896533333333
+      },
+      "4": {
+        "selected_dense_per_rank": 3274178560.0,
+        "expected_routed_by_rank": [
+          64315392.0,
+          64020480.0,
+          64235520.0,
+          64235520.0
+        ],
+        "shared_per_rank": 71408640,
+        "busiest_rank_bytes": 3409902592.0,
+        "busiest_ms_at_600GBs": 5.683170986666667
+      }
+    }
+  }
+}
