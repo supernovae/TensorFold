@@ -489,6 +489,8 @@ pub fn hostTests(b: *std.Build, step: *std.Build.Step) void {
     const qwen4_check = b.addExecutable(.{ .name = "tf-qwen4-dflash2-inspect", .root_module = qwen4_inspect });
     b.step("qwen4-dflash2-inspect", "Validate Qwen4 FP8 and causal DFlash2 checkpoint headers on the host")
         .dependOn(&b.addInstallArtifact(qwen4_check, .{}).step);
+    fn_host.addAnonymousImport("qwen4_fp8_config", .{ .root_source_file = b.path("zig/tests/fixtures/qwen4_fp8/config.json") });
+    fn_host.addAnonymousImport("qwen4_fp8_facts", .{ .root_source_file = b.path("zig/tests/fixtures/qwen4_fp8/facts.json") });
     const fn_tests = b.addRunArtifact(b.addTest(.{ .root_module = fn_host }));
     // the Flash Next geometry gate's own tests (xpu_shape.zig): the official Qwen4 FP8 config and its refusals
     const fn_shape_tests = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/src/families/flashnext/xpu_shape_test.zig"), .target = host, .optimize = .debug }) }));
