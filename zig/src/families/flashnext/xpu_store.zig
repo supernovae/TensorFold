@@ -255,6 +255,7 @@ pub const Dev = struct {
             const tm = try d.g.module(&kbin.tfq6);
             d.tfq = .{
                 .dense = try d.loadK(m, "fn_ultra_dense", 64),
+                .dense_pair = try d.loadK(m, "fn_ultra_dense_pair", 64),
                 .hc_down = try d.loadK(m, "fn_ultra_hc_down", 64),
                 .hc_upmix = try d.loadK(m, "fn_ultra_hc_upmix", 64),
                 .prepare = try d.loadK(tm, "tfq6_slot_prepare", 128),

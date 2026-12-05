@@ -371,6 +371,43 @@ KERNEL(64) void fn_ultra_dense(global const ushort *x, global const uint *w, glo
   else ((global ushort *)out)[r*n+col] = to_bf(value);
 }
 
+// Two prefill rows use the same packed BF16 weight pair and preserve each row's reduction order.
+KERNEL(64) void fn_ultra_dense_pair(global const ushort *x, global const uint *w, global uchar *out,
+                                    uint k, uint n, uint f32_out) {
+  const uint col = get_global_id(0), row = 2 * get_group_id(1);
+  if (col >= n) return;
+  w += (col / 16) * (k / 2) * 16 + col % 16;
+  x += row * k;
+  float2 total = 0.0f;
+  for (uint start = 0; start < k; start += 64) {
+    float2 part[32];
+    #pragma unroll
+    for (uint j = 0; j < 16; ++j) {
+      uint a = w[j * 16], b = w[(16 + j) * 16];
+      ushort2 lo = vload2(0, x + start + 2*j), hi = vload2(0, x + start + 32 + 2*j);
+      ushort2 lo1 = vload2(0, x + k + start + 2*j), hi1 = vload2(0, x + k + start + 32 + 2*j);
+      part[2*j] = fma((float2)(bf(hi.s0), bf(hi1.s0)), (float2)(bf((ushort)b)),
+                       (float2)(bf(lo.s0), bf(lo1.s0)) * bf((ushort)a));
+      part[2*j+1] = fma((float2)(bf(hi.s1), bf(hi1.s1)), (float2)(bf((ushort)(b >> 16))),
+                         (float2)(bf(lo.s1), bf(lo1.s1)) * bf((ushort)(a >> 16)));
+    }
+    #pragma unroll
+    for (uint step = 16; step; step >>= 1) {
+      #pragma unroll
+      for (uint j = 0; j < step; ++j) part[j] += part[j+step];
+    }
+    total += part[0];
+    w += 32 * 16;
+  }
+  if (f32_out) {
+    ((global float *)out)[row*n+col] = rbf(total.s0);
+    ((global float *)out)[(row+1)*n+col] = rbf(total.s1);
+  } else {
+    ((global ushort *)out)[row*n+col] = to_bf(rbf(total.s0));
+    ((global ushort *)out)[(row+1)*n+col] = to_bf(rbf(total.s1));
+  }
+}
+
 // The input mix projection and the block injection share their input row.
 KERNEL(64) void fn_ultra_hc_down(global const ushort *norm, global const uint *w, global ushort *act,
                                  global ushort *inj, uint n) {

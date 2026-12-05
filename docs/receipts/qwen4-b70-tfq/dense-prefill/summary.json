@@ -1,0 +1,31 @@
+{
+  "baseline": "819a2dcbdb563c101d4266d178c4945fa00bf2ea",
+  "candidate": "455dcfa5529035d3435b7fcbae7a2ac170219763",
+  "kind": "dense",
+  "device": "Arc Pro B70 BMG-G31",
+  "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw@76b5c11840f0abd833ff81c7cdd431837a848249",
+  "tp": 4,
+  "metrics": {
+    "A1": {
+      "ttft": 11.379182190517895,
+      "decode": 18.103129294957814
+    },
+    "B1": {
+      "ttft": 7.839293821976753,
+      "decode": 18.013569507341074
+    },
+    "B2": {
+      "ttft": 8.041510031471262,
+      "decode": 18.553760790307635
+    },
+    "A2": {
+      "ttft": 10.985411617497448,
+      "decode": 18.555222337502332
+    }
+  },
+  "paired_ratio": [
+    1.4515570469647896,
+    1.3660881568890582
+  ],
+  "contract": "SUMMARY bmg-g31 0xe223 34 kernels: 34 pass gates 1-4, 0 fail, 0 known findings; 23 controls: 23 red as planted, 0 missed; 0 limit problems; gates 10723 ms, limits 1 ms"
+}

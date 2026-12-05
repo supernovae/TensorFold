@@ -1,0 +1,80 @@
+[
+  {
+    "passed": true,
+    "requests": [
+      {
+        "tokens": 16,
+        "prompt_tokens": 129,
+        "cached_tokens": 0,
+        "ttft_s": 1.0026836330071092,
+        "decode_tps": 16.89633777959811,
+        "token_sha256": "7582db5661d3e96158fc41a0f70f56b9c013b73b67584d5fda4a4150727f365f",
+        "error": null
+      }
+    ],
+    "aggregate": {
+      "failed": 0,
+      "unmeasured": 0,
+      "aggregate_tps": 16.89633777959811,
+      "steady_overlap_s": null,
+      "measured_decode_requests": 1,
+      "requested_requests": 1,
+      "timed_requests": 1,
+      "makespan_s": 1.8906406249734573,
+      "end_to_end_tps": 8.462739977474367,
+      "timing_valid": true
+    }
+  },
+  {
+    "passed": true,
+    "requests": [
+      {
+        "tokens": 16,
+        "prompt_tokens": 2048,
+        "cached_tokens": 0,
+        "ttft_s": 11.74854795500869,
+        "decode_tps": 17.656297658813465,
+        "token_sha256": "83f496740c2fc13ce7c3cd985b745cdc033ea9d49cd404a279fda73703881bd8",
+        "error": null
+      }
+    ],
+    "aggregate": {
+      "failed": 0,
+      "unmeasured": 0,
+      "aggregate_tps": 17.656297658813465,
+      "steady_overlap_s": null,
+      "measured_decode_requests": 1,
+      "requested_requests": 1,
+      "timed_requests": 1,
+      "makespan_s": 12.598257007019129,
+      "end_to_end_tps": 1.270016954812526,
+      "timing_valid": true
+    }
+  },
+  {
+    "passed": true,
+    "requests": [
+      {
+        "tokens": 16,
+        "prompt_tokens": 2048,
+        "cached_tokens": 0,
+        "ttft_s": 11.0098164260271,
+        "decode_tps": 18.549960931102163,
+        "token_sha256": "83f496740c2fc13ce7c3cd985b745cdc033ea9d49cd404a279fda73703881bd8",
+        "error": null
+      }
+    ],
+    "aggregate": {
+      "failed": 0,
+      "unmeasured": 0,
+      "aggregate_tps": 18.549960931102163,
+      "steady_overlap_s": null,
+      "measured_decode_requests": 1,
+      "requested_requests": 1,
+      "timed_requests": 1,
+      "makespan_s": 11.818587344023399,
+      "end_to_end_tps": 1.3537996999354682,
+      "timing_valid": true
+    }
+  }
+]
