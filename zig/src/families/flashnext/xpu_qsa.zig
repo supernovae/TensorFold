@@ -120,8 +120,51 @@ pub fn attnRank(r: *Runner, rk: usize, lw: *const LayerW, kc: *anyopaque, vc: *a
     try ops.outputPartials(r, rk, lw.out, r.acts[rk].agated, out_f32, rows);
 }
 
+extern "c" fn getenv(key: [*:0]const u8) ?[*:0]const u8;
+const std = @import("std");
+const ze = @import("ze");
+
+fn copyPeer(dev: *ld.Dev, dst: *anyopaque, src: *anyopaque, bytes: usize) !void {
+    var event: ze.H = null;
+    if (dev.qsa_timing) |p| {
+        event = p.events[p.used];
+        p.kind[p.used] = 5;
+        p.used += 1;
+    }
+    try ze.check(dev.g.api.zeCommandListAppendMemoryCopy(dev.list, dst, src, bytes, event, 0, null));
+}
+
+fn compare(r: *Runner, rk: usize, pool: *anyopaque, pos: usize, row: usize, sub: usize, received: *anyopaque, host: *anyopaque) !usize {
+    const dev = &r.devs[rk];
+    const oracle = Index.local(&r.acts[rk]);
+    try select(r, rk, pool, pos, row, sub, oracle);
+    try dev.copy(host, received, tile_bytes);
+    const golden = off(host, tile_bytes);
+    try dev.copy(golden, oracle.ids, sub * ld.index_idw * 4);
+    try dev.copy(Index.at(golden).nkr, oracle.nkr, sub * 4);
+    try dev.copy(Index.at(golden).spr, oracle.spr, sub * 4);
+    try dev.sync();
+    const a: [*]const u32 = @ptrCast(@alignCast(host));
+    const b: [*]const u32 = @ptrCast(@alignCast(golden));
+    var checked: usize = 0;
+    for (0..sub) |j| {
+        const nk = tile * ld.index_idw + j;
+        if (a[nk] != b[nk] or a[nk + tile] != b[nk + tile]) return error.IndexFlagsDiffer;
+        if (a[nk + tile] == 0) continue;
+        if (a[nk] > ld.index_idw) return error.InvalidSelectedCount;
+        const start = j * ld.index_idw;
+        if (!std.mem.eql(u32, a[start..][0..a[nk]], b[start..][0..a[nk]])) return error.SelectedOrderDiffers;
+        checked += a[nk];
+    }
+    return checked;
+}
+
 pub fn prefill(r: *Runner, layer: usize, pos: usize, rows: usize) !void {
     const ai = ld.attnIndex(layer);
+    const audit = getenv("TF_QSA_COMPARE") != null and (pos == 0 or pos == 32768 or pos == 61440 or rows % tile != 0);
+    const host = if (audit) try r.devs[0].g.hostAlloc(tile_bytes * 2) else null;
+    defer if (host) |ptr| r.devs[0].g.free(ptr);
+    var checked: usize = 0;
     const stripe = ownerTiles(r.chunk_cap, r.tp) * tile_bytes;
     for (0..r.tp) |rk| {
         const rs = &r.cur.ranks[rk];
@@ -140,14 +183,16 @@ pub fn prefill(r: *Runner, layer: usize, pos: usize, rows: usize) !void {
             const owner = (rk + hop) % r.tp;
             const count = ownerTiles(rows -| (owner * tile), r.tp);
             const src = off(r.acts[owner].qsa_shard.?, owner * stripe);
-            try r.devs[rk].copy(off(local, owner * stripe), src, count * tile_bytes);
+            try copyPeer(&r.devs[rk], off(local, owner * stripe), src, count * tile_bytes);
         }
         var row: usize = 0;
         while (row < rows) : (row += tile) {
             const owner = row / tile % r.tp;
             const dst = off(local, owner * stripe + row / (tile * r.tp) * tile_bytes);
+            if (host) |ptr| checked += try compare(r, rk, rs.pooled[ai], pos, row, @min(tile, rows - row), dst, ptr);
             try attend(r, rk, rs.kc[ai], rs.vc[ai], pos, row, @min(tile, rows - row), Index.at(dst));
         }
         try ops.outputPartials(r, rk, r.weights[rk].layers[layer].out, r.acts[rk].agated, r.comm.currentSendBuf(rk), rows);
     }
+    if (audit) std.debug.print("QSA_EXACT layer={d} pos={d} rows={d} ranks={d} indices={d} flags=match order=match\n", .{layer,pos,rows,r.tp,checked});
 }
