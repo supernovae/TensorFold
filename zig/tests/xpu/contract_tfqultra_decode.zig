@@ -8,10 +8,10 @@ const gates = core.gates;
 const format = @import("tfq6_format");
 
 pub const Role = enum(u32) { gate, up, down };
-pub const Fault = enum { none, zero_codes, zero_scales };
+pub const Fault = enum { none, zero_codes, zero_scales, missing_groups };
 
-fn shapes(comptime role: Role) [4]spec.Shape {
-    var cases: [4]spec.Shape = undefined;
+fn shapes(comptime role: Role) [16]spec.Shape {
+    var cases: [16]spec.Shape = undefined;
     for (&cases, 1..) |*s, rows| s.* = .{ .rows = rows, .n = if (role == .down) 2048 else 512, .k = if (role == .down) 512 else 2048 };
     return cases;
 }
@@ -39,6 +39,8 @@ pub const Projection = struct {
     rig: hw.Rig,
     serial: xpu.Kernel,
     dot: xpu.Kernel,
+    plan: xpu.Kernel,
+    grouped: xpu.Kernel,
     finish: xpu.Kernel,
     role: Role,
     fault: Fault,
@@ -51,6 +53,7 @@ pub const Projection = struct {
     scales: ?*anyopaque = null,
     zeros: ?*anyopaque = null,
     partials: ?*anyopaque = null,
+    groups: ?*anyopaque = null,
     out: Outputs = undefined,
     baseline: Outputs = undefined,
 
@@ -59,10 +62,16 @@ pub const Projection = struct {
         errdefer serial.deinit();
         var dot = try dev.kernelFor(.tfq6, "tfq6_slot_dot", a);
         errdefer dot.deinit();
-        return .{ .rig = .{ .a = a, .dev = dev }, .serial = serial, .dot = dot, .finish = try dev.kernelFor(.tfq6, "tfq6_slot_finish", a), .role = role, .fault = fault };
+        var plan = try dev.kernelFor(.tfq6, "tfq6_slot_groups", a);
+        errdefer plan.deinit();
+        var grouped = try dev.kernelFor(.tfq6, "tfq6_grouped_dot", a);
+        errdefer grouped.deinit();
+        return .{ .rig = .{ .a = a, .dev = dev }, .serial = serial, .dot = dot, .plan = plan, .grouped = grouped, .finish = try dev.kernelFor(.tfq6, "tfq6_slot_finish", a), .role = role, .fault = fault };
     }
     pub fn deinit(self: *Projection) void {
         self.finish.deinit();
+        self.grouped.deinit();
+        self.plan.deinit();
         self.dot.deinit();
         self.serial.deinit();
         self.rig.deinit();
@@ -76,6 +85,7 @@ pub const Projection = struct {
             },
             .zero_codes => "Ultra split dot with zero codes",
             .zero_scales => "Ultra split finish with zero scales",
+            .missing_groups => "Ultra grouped dot with empty plan",
         };
         return .{ .spec = .{ .name = name, .accum = .none, .depth = depth, .out = if (self.role == .gate) .f32 else .bf16, .served = if (self.role == .down) &down_shapes else &gate_shapes, .tiles = .{ .{ .size = 1 }, .{}, .{} }, .replaces = "tfq6_slot_project", .nan = .{ .stated = "active slots propagate nonfinite scales and untouched remote slots retain their sentinels" } }, .ctx = self, .vt = &vt, .control = if (self.fault == .none) null else .shapes };
     }
@@ -101,7 +111,7 @@ pub const Projection = struct {
         return .{ .gate = ptrs[0], .up = ptrs[1], .down = ptrs[2] };
     }
     pub fn prepare(self: *Projection, s: spec.Shape, fill: gates.Fill, seed: u64) !bool {
-        if (s.rows == 0 or s.rows > 8 or s.n != (if (self.role == .down) @as(usize, 2048) else 512) or s.k * s.n != 2048 * 512) return false;
+        if (s.rows == 0 or s.rows > 16 or s.n != (if (self.role == .down) @as(usize, 2048) else 512) or s.k * s.n != 2048 * 512) return false;
         self.rig.reset();
         self.slots = @intCast(s.rows * 9);
         self.n = @intCast(s.n);
@@ -124,7 +134,11 @@ pub const Projection = struct {
         for (&sv, 0..) |*v, i| v.* = if (i % 3 == 0) -1.25 else 0.75;
         try payload.appendSlice(a, std.mem.asBytes(&sv));
         const descriptor = [_]u32{ 0, scale_offset, 0, sv_offset, rate.w_tot, rate.k_sc, rate.f_bits, rate.a_mul, rate.b_mul, rate.bias_byte, rate.unit_u32 };
-        const table: [6]@TypeOf(descriptor) = @splat(descriptor);
+        var shared = descriptor;
+        shared[0] = @intCast(payload.items.len);
+        rng.bytes(std.mem.sliceAsBytes(words));
+        try payload.appendSlice(a, std.mem.sliceAsBytes(words));
+        const table = [_]@TypeOf(descriptor){ descriptor, descriptor, descriptor, shared, shared, shared };
         self.payload = try self.rig.input(payload.items);
         self.table = try self.rig.input(std.mem.asBytes(&table));
         const picks = try a.alloc(i32, self.slots);
@@ -146,13 +160,28 @@ pub const Projection = struct {
         self.scales = try self.rig.input(std.mem.sliceAsBytes(scales));
         self.zeros = try self.rig.scratch(codes.len);
         self.partials = try self.rig.scratch(self.slots * 8192 * 4);
+        self.groups = try self.rig.scratch(self.slots * @sizeOf([4]i32));
+        if (self.fault == .missing_groups) {
+            const empty: [16 * 9][4]i32 = @splat(@splat(-1));
+            try self.rig.put(self.groups, std.mem.sliceAsBytes(empty[0..self.slots]));
+        }
         self.baseline = try self.outputs(true);
         self.out = try self.outputs(false);
         return true;
     }
     pub fn run(self: *Projection) !void {
         const role = @backingInt(self.role);
-        try self.rig.launch(self.dot, .{ 64, self.slots, 1 }, .{ self.payload, self.table, self.picks, if (self.fault == .zero_codes) self.zeros else self.codes, self.partials, @as(i32, 7), @as(i32, 1), role });
+        const codes = if (self.fault == .zero_codes) self.zeros else self.codes;
+        if (self.slots > 36) {
+            if (self.fault != .missing_groups) try self.rig.launch(self.plan, .{ 1, 1, 1 }, .{ self.picks, self.groups, self.slots, @as(i32, 7), @as(i32, 1) });
+            try self.rig.launch(self.grouped, .{ 64, self.slots, 1 }, .{
+                self.payload, self.table, self.picks, self.groups, codes, self.partials, @as(i32, 7), @as(i32, 1), role,
+            });
+        } else {
+            try self.rig.launch(self.dot, .{ 64, self.slots, 1 }, .{
+                self.payload, self.table, self.picks, codes, self.partials, @as(i32, 7), @as(i32, 1), role,
+            });
+        }
         try self.rig.launch(self.finish, .{ self.n / 128, self.slots, 1 }, .{ self.payload, self.table, self.picks, self.partials, if (self.fault == .zero_scales) self.zeros else self.scales, self.out.gate, self.out.up, self.out.down, @as(i32, 7), @as(i32, 1), role });
     }
     pub fn count(self: *Projection) usize {

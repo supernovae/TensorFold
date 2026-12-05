@@ -122,7 +122,7 @@ pub fn main(init: std.process.Init) !u8 {
     const split = @import("contract_tfqultra_decode.zig");
     const cases = [_]struct { role: split.Role, fault: split.Fault }{
         .{ .role = .gate, .fault = .none },       .{ .role = .up, .fault = .none },          .{ .role = .down, .fault = .none },
-        .{ .role = .gate, .fault = .zero_codes }, .{ .role = .down, .fault = .zero_scales },
+        .{ .role = .gate, .fault = .zero_codes }, .{ .role = .down, .fault = .zero_scales }, .{ .role = .gate, .fault = .missing_groups },
     };
     var split_projections: [cases.len]split.Projection = undefined;
     var nsplit: usize = 0;

@@ -33,6 +33,8 @@ fn argsOf(symbol: []const u8) u32 {
         .{ "tfq6_slot_prepare", 9 },
         .{ "tfq6_slot_project", 11 },
         .{ "tfq6_slot_dot", 8 },
+        .{ "tfq6_slot_groups", 5 },
+        .{ "tfq6_grouped_dot", 9 },
         .{ "tfq6_slot_finish", 11 },
         .{ "tfq6_routed_sum", 8 },
         .{ "tfq6_add_shared", 3 },

@@ -216,6 +216,68 @@ __kernel void tfq6_slot_dot(__global const uchar *packed, __global const tfq_des
                        block, bc, lane, d.tile_words, d.coarse_bits, d.fine_bits, d.coarse_mul, d.fine_mul, d.bias);
 }
 
+// Each group owns up to four slots for the same expert, in original slot order.
+__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(256, 1, 1)))
+__kernel void tfq6_slot_groups(__global const int *picks, __global int4 *groups, uint slots,
+                              int first, int count) {
+    __local int ids[144];
+    const uint slot = get_local_id(0);
+    if (slot < slots) ids[slot] = local_expert(picks, slot, first, count);
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (slot >= slots) return;
+    const int id = ids[slot];
+    int4 group = -1;
+    if (id >= 0) {
+        uint before = 0;
+        for (uint i = 0; i < slot; ++i) before += ids[i] == id;
+        if (before % 4 == 0) {
+            group[0] = (int)slot;
+            uint next = 1;
+            for (uint i = slot + 1; i < slots && next < 4; ++i) {
+                if (ids[i] == id) group[next++] = (int)i;
+            }
+        }
+    }
+    groups[slot] = group;
+}
+
+#pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
+__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
+__kernel void tfq6_grouped_dot(__global const uchar *packed, __global const tfq_desc *table,
+        __global const int *picks, __global const int4 *groups, __global const char *codes,
+        __global int *partials, int first, int count, uint role) {
+    const int4 slots = groups[get_group_id(1)];
+    if (slots[0] < 0) return;
+    const int id = local_expert(picks, (uint)slots[0], first, count);
+    const uint blocks = role == 2 ? 4 : 16;
+    const uint block = get_group_id(0), bc = block % blocks;
+    const uint lane = get_local_id(0), channel = get_sub_group_local_id();
+    const tfq_desc d = table[id * 3 + role];
+    __global const uint *weights = (__global const uint *)(packed + d.weights);
+    int4 sum = 0;
+    for (uint tc = 0; tc < 8; tc += 2) {
+        const uint tile_index = block * 64 + tc * 8 + lane / 16;
+        __global const uint *a = weights + tile_index * d.tile_words;
+        __global const uint *b = a + 8 * d.tile_words;
+        uint4 lo, hi;
+        for (uint q = 0; q < 4; ++q) {
+            lo[q] = unpack_four(a, 4 * channel + q, d.coarse_bits, d.fine_bits, d.coarse_mul, d.fine_mul, d.bias);
+            hi[q] = unpack_four(b, 4 * channel + q, d.coarse_bits, d.fine_bits, d.coarse_mul, d.fine_mul, d.bias);
+        }
+        short4 act = 0;
+        for (uint i = 0; i < 4; ++i) {
+            if (slots[i] >= 0) {
+                __global const char *x = codes + ((uint)slots[i] * blocks + bc) * 128 + tc * 16;
+                act[i] = as_short(vload2(channel, x));
+            }
+        }
+        sum = intel_sub_group_i8_i8_matrix_mad_k32(act, as_int8((uint8)(lo, hi)), sum);
+    }
+    for (uint i = 0; i < 4; ++i) {
+        if (slots[i] >= 0) partials[((uint)slots[i] * 64 + block) * 128 + lane] = sum[i];
+    }
+}
+
 __attribute__((intel_reqd_sub_group_size(32), reqd_work_group_size(128, 1, 1)))
 __kernel void tfq6_slot_finish(__global const uchar *packed, __global const tfq_desc *table,
         __global const int *picks, __global const int *partials, __global const float *scales,
