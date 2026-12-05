@@ -189,6 +189,8 @@ pub const Dev = struct {
     staging_used: usize = 0,
     allocated: usize = 0,
     verify_narrow: u32 = 0,
+    qsa_timing: ?*Timings = null,
+    pub const Timings = struct { events: [3300]ze.H, kind: [3300]u8 = undefined, used: usize = 0 };
 
     pub fn initFromGpu(g: ze.Gpu, model: geometry.Shape) !Dev {
         var d: Dev = .{ .model = model, .g = g, .list = null, .k = undefined };
@@ -344,7 +346,16 @@ pub const Dev = struct {
 
     pub fn launch(d: *Dev, k: ze.H, groups: ze.GroupCount, args: anytype) !void {
         inline for (args, 0..) |v, i| try d.g.arg(k, @intCast(i), v);
-        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, null, 0, null));
+        var event: ze.H = null;
+        if (d.qsa_timing) |p| {
+            for ([_]ze.H{d.k.qsa_pool, d.k.qsa_scores, d.k.qsa_select, d.k.attn_sparse, d.k.attn_merge}, 0..) |handle, i| if (k == handle) {
+                event = p.events[p.used];
+                p.kind[p.used] = @intCast(i);
+                p.used += 1;
+                break;
+            };
+        }
+        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, event, 0, null));
     }
 };
 

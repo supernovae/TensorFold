@@ -57,6 +57,7 @@ pub const Runner = struct {
     own: Seq = undefined,
     cur: *Seq = undefined,
     last_rows: u32 = 0,
+    clocks: [max_tp]?*Dev.Timings = @splat(null),
     tap_capture: ?dflash2_taps.Capture = null,
 
     pub fn initTp(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, max_len: usize, tp: usize, want_mtp: bool, chunk_cap_in: usize) !*Runner {
@@ -159,6 +160,7 @@ pub const Runner = struct {
     }
 
     pub fn deinit(r: *Runner) void {
+        for (r.clocks) |entry| if (entry) |ptr| r.gpa.destroy(ptr);
         r.syncAll() catch {};
         r.ngram.deinit();
         if (r.draft_ids.len > 0) r.gpa.free(r.draft_ids);
@@ -199,6 +201,15 @@ pub const Runner = struct {
         if (!inplace and rows > max_verify_rows) return error.WindowTooWide;
 
         const pos0: usize = s.pos;
+        const profile = rows == 4096 and (pos0 == 8192 or pos0 == 32768 or pos0 == 57344);
+        if (profile) for (r.devs[0..r.tp], 0..) |*dev, rank| {
+            if (r.clocks[rank] == null) {
+                const ptr = try r.gpa.create(Dev.Timings);
+                ptr.* = .{ .events = try dev.g.events(3300) };
+                r.clocks[rank] = ptr;
+            }
+            dev.qsa_timing = r.clocks[rank];
+        };
         if (!inplace) {
             s.win_pos0 = s.pos;
             s.win_rows = @intCast(rows);
@@ -350,6 +361,20 @@ pub const Runner = struct {
             try r.syncAll();
             r.last_rows = 0;
         }
+        if (profile) for (r.devs[0..r.tp], 0..) |*dev, rank| {
+            try dev.sync();
+            const p = dev.qsa_timing.?;
+            var ms: [5]f64 = @splat(0);
+            var n: [5]usize = @splat(0);
+            for (p.events[0..p.used], p.kind[0..p.used]) |event, kind| {
+                ms[kind] += try dev.g.seconds(event) * 1000;
+                n[kind] += 1;
+                try ze.check(dev.g.api.zeEventHostReset(event));
+            }
+            std.debug.print("QSA_PROFILE pos={d} rows={d} rk={d} pool={d:.3} score={d:.3} select={d:.3} sparse={d:.3} merge={d:.3} counts={any}\n", .{pos0,rows,rank,ms[0],ms[1],ms[2],ms[3],ms[4],n});
+            p.used = 0;
+            dev.qsa_timing = null;
+        };
         if (inplace) {
             s.pos += @intCast(rows);
             s.win_open = false;
