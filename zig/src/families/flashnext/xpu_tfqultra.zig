@@ -134,8 +134,7 @@ pub fn forward(d: *Dev, weights: Weights, s: Scratch, picks: *anyopaque, x: *any
         const input = if (role == 2) s.activation else x;
         try d.launch(k.prepare, .{ .x = if (role == 2) 4 else 16, .y = rows * 9 }, .{ weights.data, weights.table, picks, input, s.codes, s.scales, first, count, role });
         const groups: ze.GroupCount = .{ .x = if (role == 2) 16 else 4, .y = rows * 9 };
-        // Decode has few routed slots. Parallelize the 64 independent integer block dots,
-        // then accumulate scaled dots in the serial projection's original FP32 order.
+        // Independent block dots retain their serial FP32 reduction order in the finish kernel.
         if (rows <= 4) {
             try d.launch(k.dot, .{ .x = 64, .y = rows * 9 }, .{ weights.data, weights.table, picks, s.codes, s.partials, first, count, role });
             try d.launch(k.finish, groups, .{ weights.data, weights.table, picks, s.partials, s.scales, s.gate, s.activation, s.down, first, count, role });
