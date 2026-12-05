@@ -93,3 +93,5 @@ The Ultra build also validated all 30,720 official FP8 expert matrices, their FP
 ```text
 SUMMARY bmg-g31 0xe223 32 kernels: 32 pass gates 1-4, 0 fail, 0 known findings; 21 controls: 21 red as planted, 0 missed; 0 limit problems; gates 11384 ms, limits 0 ms
 ```
+
+The later native MTP experiment uses the same tuned plain server as its control. [Embedded TFQ MTP on B70](../mtp/README.md)

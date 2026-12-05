@@ -47,12 +47,12 @@ and the context capacity specified for each receipt.
 
 ### Drafting on the native TFQ backend
 
-This backend serves the five TFQ packs with plain target decode. The B70 startup line reports
-`plain decode` even when the server requests drafting. The published packs contain a one-layer
-MTP head with 31 `mtp.*` tensors per pack. Loading that head and verifying its proposals on B70
-are tracked in [#6488](https://github.com/ashhart/TensorFold/issues/6488). All rates in these
-receipts use the target alone. The [DFlash2 experiment](https://github.com/ashhart/TensorFold/issues/6376)
-uses a separate drafter checkpoint and an FP8 target.
+The per-pack serving receipts below measure plain target decode. On this experimental branch,
+`XPU_MTP=1` enables the one-layer prediction head included in the release. The server prints
+`MTP drafts on` when it loads that head. Leaving the variable unset or passing `--no-drafts`
+selects plain decode. The [native MTP receipt](mtp/README.md) includes accepted and rejected
+proposals, cold and resumed streams, and solo and shared rates. The [DFlash2 experiment](https://github.com/ashhart/TensorFold/issues/6376)
+uses a separate drafter checkpoint with the FP8 target.
 
 ## Ultra serving qualification
 
