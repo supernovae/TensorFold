@@ -186,6 +186,7 @@ pub const Dev = struct {
     staging: []u8 = &.{},
     staging_used: usize = 0,
     allocated: usize = 0,
+    verify_narrow: u32 = 0,
 
     pub fn initFromGpu(g: ze.Gpu, model: geometry.Shape) !Dev {
         var d: Dev = .{ .model = model, .g = g, .list = null, .k = undefined };
