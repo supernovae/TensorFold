@@ -124,13 +124,16 @@ pub fn main(init: std.process.Init) !u8 {
         .{ .role = .gate, .fault = .none },       .{ .role = .up, .fault = .none },          .{ .role = .down, .fault = .none },
         .{ .role = .gate, .fault = .zero_codes }, .{ .role = .down, .fault = .zero_scales },
     };
-    var split_projections: [cases.len]split.Projection = undefined;
+    var split_projections: [cases.len * 2]split.Projection = undefined;
     var nsplit: usize = 0;
     defer for (split_projections[0..nsplit]) |*p| p.deinit();
-    for (&split_projections, cases) |*p, c| {
-        p.* = try split.Projection.init(a, &dev, c.role, c.fault);
-        nsplit += 1;
-        try kernels.append(a, p.kernel());
+    for ([_]bool{ false, true }) |shared| {
+        for (cases) |c| {
+            const p = &split_projections[nsplit];
+            p.* = try split.Projection.init(a, &dev, c.role, c.fault, shared);
+            nsplit += 1;
+            try kernels.append(a, p.kernel());
+        }
     }
     var controls: [std.enums.values(controls_k.Which).len]controls_k.Control = undefined;
     for (&controls, std.enums.values(controls_k.Which)) |*x, w| x.* = try controls_k.Control.init(a, &dev, w);

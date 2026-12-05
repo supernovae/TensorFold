@@ -42,6 +42,7 @@ pub const Projection = struct {
     finish: xpu.Kernel,
     role: Role,
     fault: Fault,
+    shared: bool,
     slots: u32 = 0,
     n: u32 = 0,
     payload: ?*anyopaque = null,
@@ -54,12 +55,12 @@ pub const Projection = struct {
     out: Outputs = undefined,
     baseline: Outputs = undefined,
 
-    pub fn init(a: std.mem.Allocator, dev: *hw.Dev, role: Role, fault: Fault) !Projection {
+    pub fn init(a: std.mem.Allocator, dev: *hw.Dev, role: Role, fault: Fault, shared: bool) !Projection {
         var serial = try dev.kernelFor(.tfq6, "tfq6_slot_project", a);
         errdefer serial.deinit();
-        var dot = try dev.kernelFor(.tfq6, "tfq6_slot_dot", a);
+        var dot = try dev.kernelFor(.tfq6, if (shared) "tfq6_slot_dot_shared" else "tfq6_slot_dot", a);
         errdefer dot.deinit();
-        return .{ .rig = .{ .a = a, .dev = dev }, .serial = serial, .dot = dot, .finish = try dev.kernelFor(.tfq6, "tfq6_slot_finish", a), .role = role, .fault = fault };
+        return .{ .rig = .{ .a = a, .dev = dev }, .serial = serial, .dot = dot, .finish = try dev.kernelFor(.tfq6, "tfq6_slot_finish", a), .role = role, .fault = fault, .shared = shared };
     }
     pub fn deinit(self: *Projection) void {
         self.finish.deinit();
@@ -68,7 +69,15 @@ pub const Projection = struct {
         self.rig.deinit();
     }
     pub fn kernel(self: *Projection) gates.Kernel {
-        const name = switch (self.fault) {
+        const name = if (self.shared) switch (self.fault) {
+            .none => switch (self.role) {
+                .gate => "Ultra shared XMX gate",
+                .up => "Ultra shared XMX up",
+                .down => "Ultra shared XMX down",
+            },
+            .zero_codes => "Ultra shared XMX dot with zero codes",
+            .zero_scales => "Ultra shared XMX finish with zero scales",
+        } else switch (self.fault) {
             .none => switch (self.role) {
                 .gate => "Ultra split gate",
                 .up => "Ultra split up",
@@ -77,7 +86,7 @@ pub const Projection = struct {
             .zero_codes => "Ultra split dot with zero codes",
             .zero_scales => "Ultra split finish with zero scales",
         };
-        return .{ .spec = .{ .name = name, .accum = .none, .depth = depth, .out = if (self.role == .gate) .f32 else .bf16, .served = if (self.role == .down) &down_shapes else &gate_shapes, .tiles = .{ .{ .size = 1 }, .{}, .{} }, .replaces = "tfq6_slot_project", .nan = .{ .stated = "active slots propagate nonfinite scales and untouched remote slots retain their sentinels" } }, .ctx = self, .vt = &vt, .control = if (self.fault == .none) null else .shapes };
+        return .{ .spec = .{ .name = name, .accum = .none, .depth = depth, .out = if (self.role == .gate) .f32 else .bf16, .served = if (self.shared) (if (self.role == .down) down_shapes[3..4] else gate_shapes[3..4]) else if (self.role == .down) &down_shapes else &gate_shapes, .tiles = .{ .{ .size = 1 }, .{}, .{} }, .replaces = "tfq6_slot_project", .nan = .{ .stated = "active slots propagate nonfinite scales and untouched remote slots retain their sentinels" } }, .ctx = self, .vt = &vt, .control = if (self.fault == .none) null else .shapes };
     }
     fn outputs(self: *Projection, baseline: bool) !Outputs {
         const widths = [_]usize{ 512 * 4, 512 * 2, 2048 * 2 };
@@ -101,6 +110,7 @@ pub const Projection = struct {
         return .{ .gate = ptrs[0], .up = ptrs[1], .down = ptrs[2] };
     }
     pub fn prepare(self: *Projection, s: spec.Shape, fill: gates.Fill, seed: u64) !bool {
+        if (self.shared and s.rows != 4) return false;
         if (s.rows == 0 or s.rows > 8 or s.n != (if (self.role == .down) @as(usize, 2048) else 512) or s.k * s.n != 2048 * 512) return false;
         self.rig.reset();
         self.slots = @intCast(s.rows * 9);
@@ -129,7 +139,13 @@ pub const Projection = struct {
         self.table = try self.rig.input(std.mem.asBytes(&table));
         const picks = try a.alloc(i32, self.slots);
         defer a.free(picks);
-        for (picks, 0..) |*v, slot| v.* = if (slot % 9 == 8) 256 else if (slot % 3 == 1) 12 else 7;
+        for (picks, 0..) |*v, slot| {
+            const row = slot / 9;
+            const column = slot % 9;
+            v.* = if (column == 8) 256 else if (self.shared) blk: {
+                break :blk if (row != 2 and column == row) 7 else @as(i32, @intCast(20 + column));
+            } else if (slot % 3 == 1) 12 else 7;
+        }
         self.picks = try self.rig.input(std.mem.sliceAsBytes(picks));
         const codes = try a.alloc(i8, self.slots * s.k);
         defer a.free(codes);
