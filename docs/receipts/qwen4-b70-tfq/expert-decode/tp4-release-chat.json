@@ -1,0 +1,11 @@
+{
+  "prompt_tokens": 30,
+  "tokens": 8,
+  "token_sha256": "54cd297cbc021ad9a4e38a5b11f1b87995bd1cb99ff3a59de53c27d02f364ea6",
+  "complete": true,
+  "decode_tps": 32.27052540314838,
+  "ttft_s": 0.2751055789995007,
+  "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw@76b5c11840f0abd833ff81c7cdd431837a848249",
+  "runtime_source": "6e682814154b3e75d5b6bcbcdb97c65a0e1be93f",
+  "expected_sha256": "54cd297cbc021ad9a4e38a5b11f1b87995bd1cb99ff3a59de53c27d02f364ea6"
+}

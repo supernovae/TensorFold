@@ -4,6 +4,8 @@ Each release's page on GitHub has its notes and measurements. See [the 1.0.0 rel
 
 ## Unreleased
 
+- XPU: parallelize small-batch Qwen4 TFQ Ultra expert dot products while preserving their FP32 reduction order (#6472).
+
 - XPU: reuse BF16 panels for two Qwen4 TFQ Ultra prefill rows (#6466).
 
 - Validate qk-pack source tensor shapes before packing so malformed checkpoints fail with InvalidCheckpoint instead of reading out of bounds (#6131).
