@@ -8,20 +8,22 @@ const eps = ld.eps;
 const off = ld.off;
 const index_ratio = ld.index_ratio;
 const tile = ld.attn_tile_rows;
-const tile_bytes = tile * (ld.index_idw + 2) * @sizeOf(u32);
+const block_bytes = tile * (ld.index_top + 1) * @sizeOf(u16);
+const tile_bytes = block_bytes + 2 * tile * @sizeOf(u32);
 
 const Index = struct {
     ids: *anyopaque,
     nkr: *anyopaque,
     spr: *anyopaque,
+    compact: bool = false,
 
     fn local(a: *const RankActs) Index {
         return .{ .ids = a.qsa_ids, .nkr = a.qsa_nkr, .spr = a.qsa_spr };
     }
 
     fn at(p: *anyopaque) Index {
-        const counts = off(p, tile * ld.index_idw * 4);
-        return .{ .ids = p, .nkr = counts, .spr = off(counts, tile * 4) };
+        const counts = off(p, block_bytes);
+        return .{ .ids = p, .nkr = counts, .spr = off(counts, tile * 4), .compact = true };
     }
 };
 
@@ -75,7 +77,7 @@ fn select(r: *Runner, rk: usize, pooled: *anyopaque, pos: usize, row: usize, sub
             iq_s, pooled, sub_pos0_i, a.qsa_sc, nb_max, @as(i32, @intCast(sub)),
         });
     }
-    try d.launch(d.k.qsa_select, .{ .x = @intCast(sub) }, .{
+    try d.launch(if (index.compact) d.k.qsa_select_blocks.? else d.k.qsa_select, .{ .x = @intCast(sub) }, .{
         a.qsa_sc, sub_pos0_i, index.ids, index.nkr, index.spr, nb_max,
     });
 }
@@ -97,7 +99,7 @@ fn attend(r: *Runner, rk: usize, kc: *anyopaque, vc: *anyopaque, pos: usize, row
     const ns = @max((max_nkeys + 31) / 32, 1);
     const ns_i: i32 = @intCast(ns);
 
-    try d.launch(d.k.attn_sparse, .{ .x = @intCast(ns), .y = @intCast(shp.nq), .z = @intCast(sub) }, .{
+    try d.launch(if (index.compact) d.k.attn_sparse_blocks.? else d.k.attn_sparse, .{ .x = @intCast(ns), .y = @intCast(shp.nq), .z = @intCast(sub) }, .{
         q_s, kc, vc, index.ids, index.nkr, index.spr, a.pm, a.pl, a.po, ns_i, nq_i, nkv_i,
     });
     try d.launch(d.k.attn_merge, .{ .x = @intCast(shp.nq), .y = @intCast(sub) }, .{

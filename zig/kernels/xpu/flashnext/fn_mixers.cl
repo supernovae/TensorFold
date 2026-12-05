@@ -321,12 +321,15 @@ static inline uint qsa_order_key(float v) {
 }
 
 // Select top-512 blocks of 4 keys + tail: grid (R), WG = 256.
-KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS, global int *NKR, global int *SPR,
-                               int NB) {
-  local int hist[256];
-  local uint cut_s;
-  local int need_s;
-  local int scan_gt[256], scan_eq[256], high_s;
+typedef struct {
+  int hist[256];
+  uint cut_s;
+  int need_s;
+  int scan_gt[256], scan_eq[256], high_s;
+} qsa_workspace;
+
+static inline __attribute__((always_inline)) void qsa_select(global const float *SC, int pos0, global int *IDS, global int *NKR, global int *SPR,
+                               int NB, int packed, local qsa_workspace *ws) {
   const int r = get_group_id(0), t = get_local_id(0);
   const int IDW = 2052, TOP = 512, RATIO = 4;
   const int end = pos0 + r + 1;
@@ -339,17 +342,18 @@ KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS
     return;
   }
   global const float *row = SC + (long)r * NB;
-  global int *out = IDS + (long)r * IDW;
+  global int *out = packed ? IDS : IDS + (long)r * IDW;
+  global ushort *blocks = (global ushort *)IDS + (long)r * (TOP + 1);
   uint cut = 0;
   int need = TOP;
   for (int p = 0; p < 4; p++) {
     const int shift = 24 - 8 * p;
-    hist[t] = 0;
+    ws->hist[t] = 0;
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int b = t; b < complete; b += 256) {
       const uint k = qsa_order_key(row[b]);
       if (p == 0 || (k >> (shift + 8)) == (cut >> (shift + 8))) {
-        atomic_inc(&hist[(k >> shift) & 0xFFu]);
+        atomic_inc(&ws->hist[(k >> shift) & 0xFFu]);
       }
     }
     barrier(CLK_LOCAL_MEM_FENCE);
@@ -357,24 +361,24 @@ KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS
       int s = 0, best = 0, rest = need;
       bool found = false;
       for (int d = 255; d >= 1; d--) {
-        if (!found && s + hist[d] >= need) {
+        if (!found && s + ws->hist[d] >= need) {
           best = d;
           rest = need - s;
           found = true;
           break;
         }
-        s += hist[d];
+        s += ws->hist[d];
       }
       if (!found) {
         best = 0;
         rest = need - s;
       }
-      cut_s = cut | ((uint)best << shift);
-      need_s = rest;
+      ws->cut_s = cut | ((uint)best << shift);
+      ws->need_s = rest;
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-    cut = cut_s;
-    need = need_s;
+    cut = ws->cut_s;
+    need = ws->need_s;
     barrier(CLK_LOCAL_MEM_FENCE);
   }
   // Contiguous slice per thread to preserve block order for ties!
@@ -386,34 +390,38 @@ KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS
     if (k > cut) gt++;
     else if (k == cut) eq++;
   }
-  scan_gt[t] = gt;
-  scan_eq[t] = eq;
+  ws->scan_gt[t] = gt;
+  ws->scan_eq[t] = eq;
   barrier(CLK_LOCAL_MEM_FENCE);
   if (t == 0) {
     int sg_acc = 0, sq_acc = 0;
     for (int i = 0; i < 256; i++) {
-      const int g0 = scan_gt[i], e0 = scan_eq[i];
-      scan_gt[i] = sg_acc;
-      scan_eq[i] = sq_acc;
+      const int g0 = ws->scan_gt[i], e0 = ws->scan_eq[i];
+      ws->scan_gt[i] = sg_acc;
+      ws->scan_eq[i] = sq_acc;
       sg_acc += g0;
       sq_acc += e0;
     }
-    high_s = sg_acc;
+    ws->high_s = sg_acc;
   }
   barrier(CLK_LOCAL_MEM_FENCE);
-  const int high = high_s, rem_need = TOP - high;
-  int at_gt = scan_gt[t], at_eq = scan_eq[t];
+  const int high = ws->high_s, rem_need = TOP - high;
+  int at_gt = ws->scan_gt[t], at_eq = ws->scan_eq[t];
   for (int b = lo; b < hi; b++) {
     const uint k = qsa_order_key(row[b]);
     if (k > cut) {
-      for (int j = 0; j < RATIO; j++) out[at_gt * RATIO + j] = b * RATIO + j;
+      if (packed) blocks[at_gt] = (ushort)b;
+      else for (int j = 0; j < RATIO; j++) out[at_gt * RATIO + j] = b * RATIO + j;
       at_gt++;
     } else if (k == cut && at_eq < rem_need) {
-      for (int j = 0; j < RATIO; j++) out[(high + at_eq) * RATIO + j] = b * RATIO + j;
+      if (packed) blocks[high + at_eq] = (ushort)b;
+      else for (int j = 0; j < RATIO; j++) out[(high + at_eq) * RATIO + j] = b * RATIO + j;
       at_eq++;
     }
   }
-  if (t < RATIO) {
+  if (packed) {
+    if (t == 0) blocks[TOP] = (ushort)complete;
+  } else if (t < RATIO) {
     const int tail = RATIO * complete + t;
     if (tail < end) out[TOP * RATIO + t] = tail;
   }
@@ -423,11 +431,23 @@ KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS
   }
 }
 
+KERNEL(256) void fn_qsa_select(global const float *SC, int pos0, global int *IDS, global int *NKR, global int *SPR,
+                               int NB) {
+  local qsa_workspace ws;
+  qsa_select(SC, pos0, IDS, NKR, SPR, NB, 0, &ws);
+}
+
+KERNEL(256) void fn_qsa_select_blocks(global const float *SC, int pos0, global int *IDS, global int *NKR, global int *SPR,
+                               int NB) {
+  local qsa_workspace ws;
+  qsa_select(SC, pos0, IDS, NKR, SPR, NB, 1, &ws);
+}
+
 // Sparse/dense attention over key slices of SPLIT=32 keys (at most 65 slices since NKR <= 2051!). One subgroup (16
-KERNEL(16) void fn_attn_sparse(global const ushort *Q, global const ushort *KC, global const ushort *VC,
+static inline __attribute__((always_inline)) void attn_sparse(global const ushort *Q, global const ushort *KC, global const ushort *VC,
                                global const int *IDS, global const int *NKR, global const int *SPR,
                                global float *PM, global float *PL, global float *PO,
-                               int NS, int NQ, int NKV) {
+                               int NS, int NQ, int NKV, int packed) {
   const int sp = get_group_id(0), qh = get_group_id(1), r = get_group_id(2), lane = get_sub_group_local_id();
   const int GQA = NQ / NKV, hk = qh / GQA;
   const int nkeys = NKR[r], sparse = SPR[r];
@@ -440,7 +460,11 @@ KERNEL(16) void fn_attn_sparse(global const ushort *Q, global const ushort *KC, 
   }
   float m = -INFINITY, l = 0.0f;
   for (int j = j0; j < j1; j++) {
-    const long key = sparse ? (long)IDS[(long)r * 2052 + j] : (long)j;
+    long key = j;
+    if (sparse) {
+      if (packed) key = 4L * ((global const ushort *)IDS)[(long)r * 513 + j / 4] + j % 4;
+      else key = IDS[(long)r * 2052 + j];
+    }
     const long kbase = (key * NKV + hk) * 256;
     float d = 0.0f;
     for (int i = 0; i < 16; i++) d += q[i] * bf(KC[kbase + i * 16 + lane]);
@@ -458,6 +482,20 @@ KERNEL(16) void fn_attn_sparse(global const ushort *Q, global const ushort *KC, 
     PL[base] = l;
   }
   for (int i = 0; i < 16; i++) PO[base * 256 + i * 16 + lane] = o[i];
+}
+
+KERNEL(16) void fn_attn_sparse(global const ushort *Q, global const ushort *KC, global const ushort *VC,
+                               global const int *IDS, global const int *NKR, global const int *SPR,
+                               global float *PM, global float *PL, global float *PO,
+                               int NS, int NQ, int NKV) {
+  attn_sparse(Q, KC, VC, IDS, NKR, SPR, PM, PL, PO, NS, NQ, NKV, 0);
+}
+
+KERNEL(16) void fn_attn_sparse_blocks(global const ushort *Q, global const ushort *KC, global const ushort *VC,
+                               global const int *IDS, global const int *NKR, global const int *SPR,
+                               global float *PM, global float *PL, global float *PO,
+                               int NS, int NQ, int NKV) {
+  attn_sparse(Q, KC, VC, IDS, NKR, SPR, PM, PL, PO, NS, NQ, NKV, 1);
 }
 
 // Merge key slices in ascending order: Grid: (NQ, R), WG = 16.
