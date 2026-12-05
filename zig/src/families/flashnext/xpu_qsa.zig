@@ -30,7 +30,7 @@ fn ownerTiles(rows: usize, tp: usize) usize {
 }
 
 pub fn shardBytes(rows: usize, tp: usize) usize {
-    return (ownerTiles(rows, tp) + 1) * tile_bytes;
+    return ownerTiles(rows, tp) * tp * tile_bytes;
 }
 
 pub fn useShards(r: *const Runner, pos: usize, rows: usize) bool {
@@ -122,25 +122,30 @@ pub fn attnRank(r: *Runner, rk: usize, lw: *const LayerW, kc: *anyopaque, vc: *a
 
 pub fn prefill(r: *Runner, layer: usize, pos: usize, rows: usize) !void {
     const ai = ld.attnIndex(layer);
+    const stripe = ownerTiles(r.chunk_cap, r.tp) * tile_bytes;
     for (0..r.tp) |rk| {
         const rs = &r.cur.ranks[rk];
         try prepare(r, rk, &r.weights[rk].layers[layer], rs.kc[ai], rs.vc[ai], rs.ikc[ai], rs.pooled[ai], pos, rows);
         var row = rk * tile;
         while (row < rows) : (row += tile * r.tp) {
-            const dst = off(r.acts[rk].qsa_shard.?, row / (tile * r.tp) * tile_bytes);
+            const dst = off(r.acts[rk].qsa_shard.?, rk * stripe + row / (tile * r.tp) * tile_bytes);
             try select(r, rk, rs.pooled[ai], pos, row, @min(tile, rows - row), Index.at(dst));
         }
     }
     try r.comm.barrier(r.gpus[0..r.tp], r.lists[0..r.tp]);
     for (0..r.tp) |rk| {
         const rs = &r.cur.ranks[rk];
-        const scratch = off(r.acts[rk].qsa_shard.?, ownerTiles(r.chunk_cap, r.tp) * tile_bytes);
+        const local = r.acts[rk].qsa_shard.?;
+        for (1..r.tp) |hop| {
+            const owner = (rk + hop) % r.tp;
+            const count = ownerTiles(rows -| (owner * tile), r.tp);
+            const src = off(r.acts[owner].qsa_shard.?, owner * stripe);
+            try r.devs[rk].copy(off(local, owner * stripe), src, count * tile_bytes);
+        }
         var row: usize = 0;
         while (row < rows) : (row += tile) {
             const owner = row / tile % r.tp;
-            const src = off(r.acts[owner].qsa_shard.?, row / (tile * r.tp) * tile_bytes);
-            const dst = if (rk == owner) src else scratch;
-            if (rk != owner) try r.devs[rk].copy(dst, src, tile_bytes);
+            const dst = off(local, owner * stripe + row / (tile * r.tp) * tile_bytes);
             try attend(r, rk, rs.kc[ai], rs.vc[ai], pos, row, @min(tile, rows - row), Index.at(dst));
         }
         try ops.outputPartials(r, rk, r.weights[rk].layers[layer].out, r.acts[rk].agated, r.comm.currentSendBuf(rk), rows);
