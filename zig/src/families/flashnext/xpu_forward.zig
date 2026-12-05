@@ -58,14 +58,14 @@ pub const Runner = struct {
     cur: *Seq = undefined,
     last_rows: u32 = 0,
 
-    pub fn initTp(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, max_len: usize, tp: usize, want_mtp: bool, chunk_cap_in: usize) !*Runner {
+    pub fn initTp(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, max_len: usize, tp: usize, want_mtp: ?bool, chunk_cap_in: usize) !*Runner {
         const chunk_cap = @min(@max(chunk_cap_in, ld.chunk_rows), ld.max_chunk_rows);
-        const model = try ld.geometry.read(gpa, io, dir);
+        const model = try ld.geometry.readForRun(gpa, io, dir, want_mtp == true);
         const shp = try TpShape.forModel(model, tp);
         if (model.format == .tfq and !has_qwen4_tfq) return error.Qwen4TfqPrototypeDisabled;
         if (model.format == .fp8 and !has_qwen4_fp8) return error.Qwen4Fp8PrototypeDisabled;
         if (model.qwen4() and max_len > 65536) return error.Qwen4Fp8ContextTooLarge;
-        const want_drafts = want_mtp and !model.qwen4();
+        const want_drafts = model.wantsMtp(want_mtp);
         const r = try gpa.create(Runner);
         errdefer gpa.destroy(r);
         r.* = .{
@@ -113,7 +113,7 @@ pub const Runner = struct {
         for (0..tp) |rk| r.devs[rk].g = r.gpus[rk];
         using_dev_handles = true;
 
-        if (want_drafts) {
+        if (want_drafts and model.format == .mlx_q4) {
             r.draft_ids = try ld.draftIds(gpa);
         }
         errdefer if (r.draft_ids.len > 0) gpa.free(r.draft_ids);
@@ -130,10 +130,12 @@ pub const Runner = struct {
         r.host_topv = try st.allocHostSlice(f32, &r.devs[0], r.gpus[0..tp], 256 * 64);
         r.host_topi = try st.allocHostSlice(i32, &r.devs[0], r.gpus[0..tp], 256 * 64);
 
+        const draft_vocab = if (model.format == .tfq) vocab else r.draft_ids.len;
+
         // Allocate per-rank scratch buffers
         const nb_max = @max((max_len + index_ratio - 1) / index_ratio, 64);
         for (0..tp) |rk| {
-            r.acts[rk] = try st.allocRankActs(&r.devs[rk], shp, rk, chunk_cap, nb_max, r.draft_ids.len, r.has_mtp);
+            r.acts[rk] = try st.allocRankActs(&r.devs[rk], shp, rk, chunk_cap, nb_max, draft_vocab, r.has_mtp);
         }
         if (model.format == .tfq and tp > 1) {
             for (r.devs[0..tp], 0..) |*d, rank| {
@@ -147,7 +149,7 @@ pub const Runner = struct {
             for (1..tp) |rk| {
                 try r.devs[0].g.makeResident(r.acts[rk].shard_logits, max_verify_rows * shp.vocab_per * 2);
                 if (r.has_mtp) {
-                    const sl = shp.draftSlice(rk, r.draft_ids.len);
+                    const sl = shp.draftSlice(rk, draft_vocab);
                     if (sl.len > 0) try r.devs[0].g.makeResident(r.acts[rk].shard_dlogits.?, sl.len * 2);
                 }
             }
@@ -445,7 +447,7 @@ pub const Runner = struct {
             const mw = &r.weights[rk].mtp.?;
             try d.copy(a.ids, r.host_ids.ptr, m * 4);
 
-            // 1. Embedding branch: embed (1 stream) -> rmsnorm [2560] -> fc_embedding [2560, 2560] -> mtp_branch
+            // Project the next token and the normalized target streams into the prediction layer.
             const ew = r.weights[rk].embed;
             if (ew.dense) {
                 try d.launch(d.k.embed_bf16, .{ .x = @intCast(m) }, .{ a.ids, ew.w, a.ple_keys, @as(i32, @intCast(r.shp.model.hidden)), @as(i32, 1) });
@@ -455,11 +457,9 @@ pub const Runner = struct {
             try d.launch(d.k.rmsnorm_rows, .{ .x = @intCast(m) }, .{ a.ple_keys, @as(i32, @intCast(r.shp.model.hidden)), mw.norm_e, a.mixed, eps, @as(i32, @intCast(r.shp.model.hidden)) });
             try ops.linearBf16(d, mw.fc_e, a.mixed, a.mtp_branch, m);
 
-            // 2. Hidden branch: rmsnorm whole [10240] row -> fc_hidden on `4 * m` rows -> ple_gated [m, 10240]
             try d.launch(d.k.rmsnorm_rows, .{ .x = @intCast(m) }, .{ in_streams[rk], @as(i32, @intCast(r.shp.model.wide())), mw.norm_h, a.norm, eps, @as(i32, @intCast(r.shp.model.wide())) });
             try ops.linearBf16(d, mw.fc_h, a.norm, a.ple_gated, streams * m);
 
-            // 3. Add embedding branch into all 4 streams -> a.h [m, 10240]
             try d.launch(d.k.add_streams, .{ .x = @intCast(m), .y = r.shp.model.hidden / 256 }, .{ a.mtp_branch, a.ple_gated, a.h, @as(i32, @intCast(r.shp.model.hidden)), @as(i32, streams) });
 
             // 4. MTP Attention sub-block over `m` rows at `mtp_pos0`
@@ -515,7 +515,7 @@ pub const Runner = struct {
                 try d0.copy(off(a0.dlogits_bf16.?, mw.draft_lo * 2), r.acts[src_rk].shard_dlogits.?, mw.draft_len * 2);
             }
         }
-        const n_draft: i32 = @intCast(r.draft_ids.len);
+        const n_draft: i32 = @intCast(if (r.shp.model.format == .tfq) vocab else r.draft_ids.len);
         try d0.launch(d0.k.logits_part, .{ .x = 256, .y = 1 }, .{
             a0.dlogits_bf16.?, n_draft, a0.part_v.?, a0.part_i.?, a0.part_s.?,
         });
@@ -530,7 +530,7 @@ pub const Runner = struct {
         const max_v: f64 = r.host_best[0];
         const lse_v: f64 = r.host_best[1];
         return .{
-            .token = r.draft_ids[col],
+            .token = if (r.shp.model.format == .tfq) @intCast(col) else r.draft_ids[col],
             .prob = @exp(max_v - lse_v),
         };
     }

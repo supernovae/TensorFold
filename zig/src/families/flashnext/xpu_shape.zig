@@ -21,6 +21,14 @@ pub const Shape = struct {
         return s.format != .mlx_q4;
     }
 
+    pub fn wantsMtp(s: Shape, requested: ?bool) bool {
+        return switch (s.format) {
+            .mlx_q4 => requested orelse true,
+            .tfq => requested orelse false,
+            .fp8 => false,
+        };
+    }
+
     pub fn name(s: Shape) []const u8 {
         return switch (s.format) {
             .mlx_q4 => "Qwen3.8 Flash Next",
@@ -54,6 +62,10 @@ fn expect(map: std.json.ObjectMap, key: []const u8, expected: usize) !void {
 }
 
 pub fn read(gpa: std.mem.Allocator, io: std.Io, dir: []const u8) !Shape {
+    return readForRun(gpa, io, dir, false);
+}
+
+pub fn readForRun(gpa: std.mem.Allocator, io: std.Io, dir: []const u8, request_mtp: bool) !Shape {
     const path = try std.fs.path.join(gpa, &.{ dir, "config.json" });
     defer gpa.free(path);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 24));
@@ -64,14 +76,14 @@ pub fn read(gpa: std.mem.Allocator, io: std.Io, dir: []const u8) !Shape {
         error.FileNotFound => return parse(gpa, bytes),
         else => return err,
     };
-    return parseWithSidecar(gpa, bytes, try Pack.candidate(stat.size));
+    return parseWithSidecar(gpa, bytes, try Pack.candidate(stat.size), request_mtp);
 }
 
 pub fn parse(gpa: std.mem.Allocator, bytes: []const u8) !Shape {
-    return parseWithSidecar(gpa, bytes, null);
+    return parseWithSidecar(gpa, bytes, null, false);
 }
 
-fn parseWithSidecar(gpa: std.mem.Allocator, bytes: []const u8, pack: ?Pack) !Shape {
+fn parseWithSidecar(gpa: std.mem.Allocator, bytes: []const u8, pack: ?Pack, request_mtp: bool) !Shape {
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, bytes, .{});
     defer parsed.deinit();
     if (parsed.value != .object) return error.UnsupportedXpuFlashNextShape;
@@ -99,6 +111,7 @@ fn parseWithSidecar(gpa: std.mem.Allocator, bytes: []const u8, pack: ?Pack) !Sha
     const config = root.get("text_config") orelse return error.UnsupportedXpuFlashNextShape;
     if (config != .object) return error.UnsupportedXpuFlashNextShape;
     const t = config.object;
+    if (pack != null and request_mtp) try checkTfqMtp(t);
 
     try expect(t, "hidden_size", s.hidden);
     try expect(t, "num_hidden_layers", s.layers);
@@ -135,4 +148,47 @@ fn parseWithSidecar(gpa: std.mem.Allocator, bytes: []const u8, pack: ?Pack) !Sha
         if (kind != .string or !std.mem.eql(u8, kind.string, expected)) return error.UnsupportedXpuFlashNextShape;
     }
     return s;
+}
+
+fn checkTfqMtp(text: std.json.ObjectMap) !void {
+    const bad = error.UnsupportedQwen4TfqMtp;
+    if (!isInteger(text.get("mtp_num_hidden_layers") orelse return bad, 1)) return bad;
+    const dedicated = text.get("mtp_use_dedicated_embeddings") orelse return bad;
+    if (dedicated != .bool or dedicated.bool) return bad;
+    const mtp = text.get("mtp") orelse return bad;
+    if (mtp != .object) return bad;
+    const m = mtp.object;
+    if (!isInteger(m.get("num_hidden_layers") orelse return bad, 1) or
+        !isInteger(m.get("rope_theta") orelse return bad, 10_000_000)) return bad;
+    if ((m.get("mtp_use_hidden_state_from_layer") orelse return bad) != .null) return bad;
+    const layers = m.get("layer_types") orelse return bad;
+    if (layers != .array or layers.array.items.len != 1) return bad;
+    const layer = layers.array.items[0];
+    if (layer != .string or !std.mem.eql(u8, layer.string, "full_attention")) return bad;
+}
+
+test "TFQ drafting requires the release prediction geometry and shared embedding" {
+    const a = std.testing.allocator;
+    const json = @embedFile("qwen4_fp8_config");
+    const parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+    defer parsed.deinit();
+    var t = parsed.value.object.get("text_config").?.object;
+    try checkTfqMtp(t);
+    var m = t.get("mtp").?.object;
+    m.getPtr("rope_theta").?.* = .{ .integer = 10000 };
+    try std.testing.expectError(error.UnsupportedQwen4TfqMtp, checkTfqMtp(t));
+    m.getPtr("rope_theta").?.* = .{ .integer = 10000000 };
+    t.getPtr("mtp_use_dedicated_embeddings").?.* = .{ .bool = true };
+    try std.testing.expectError(error.UnsupportedQwen4TfqMtp, checkTfqMtp(t));
+}
+
+test "only a TFQ opt-in opens its head and legacy Q4 keeps its default" {
+    var packed_shape = qwen4_fp8;
+    packed_shape.format = .tfq;
+    try std.testing.expect(!packed_shape.wantsMtp(null));
+    try std.testing.expect(!packed_shape.wantsMtp(false));
+    try std.testing.expect(packed_shape.wantsMtp(true));
+    try std.testing.expect(!qwen4_fp8.wantsMtp(true));
+    try std.testing.expect(flash_next.wantsMtp(null));
+    try std.testing.expect(!flash_next.wantsMtp(false));
 }

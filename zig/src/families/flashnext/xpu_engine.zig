@@ -22,7 +22,7 @@ fn median(v: []f64) f64 {
 pub const Options = struct {
     context: usize = 16384,
     tp: usize = 4,
-    mtp: bool = true,
+    mtp: ?bool = null,
     busy_rows: u32 = ld.chunk_rows,
     solo_rows: u32 = ld.default_solo_rows,
     mtp_drafts: u32 = 6,

@@ -19,7 +19,7 @@ const Spec = struct {
     pub const plain_cache_rules: api.prompt_cache.Rules = .{ .chunk = 1, .chunk_starts = false, .min_prompt = 256, .tail = true };
 
     pub fn plainSequences(e: *const Engine) bool {
-        return e.r.shp.model.qwen4();
+        return e.r.shp.model.qwen4() and !e.r.has_mtp;
     }
 
     pub fn promptRows(e: *const Engine) u32 {
@@ -118,7 +118,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         return null;
     }
     const mtp_env = try settings.read(?bool, "XPU_MTP", null);
-    const want_mtp = if (mtp_env == false) false else o.drafts;
+    const want_mtp: ?bool = if (o.drafts) mtp_env else false;
     const chunk_busy: u32 = try settings.read(u32, "XPU_CHUNK", @intCast(fn_xpu.ld.chunk_rows));
     const solo_default: u32 = @max(chunk_busy, @as(u32, @intCast(fn_xpu.ld.default_solo_rows)));
     const chunk_solo: u32 = try settings.read(u32, "XPU_CHUNK_SOLO", solo_default);
@@ -219,7 +219,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
     else
         0;
     if (cache_budget > 0) {
-        const rules = if (Spec.plainSequences(engine)) Spec.plain_cache_rules else Spec.cache_rules;
+        var rules = if (engine.r.shp.model.qwen4()) Spec.plain_cache_rules else Spec.cache_rules;
+        if (drafted) rules.lookahead = 1;
         h.cache = api.prompt_cache.Store.init(gpa, h.backend.snapshots(), rules, cache_budget);
         h.host.cache = &h.cache.?;
         h.host.info_.prompt_cache = true;
