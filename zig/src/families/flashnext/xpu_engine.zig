@@ -454,6 +454,6 @@ test "Qwen4 Ultra partitions whole experts and vocabulary while preserving the d
 }
 
 test {
+    _ = @import("xpu_shape_test.zig");
     _ = @import("xpu_checkpoint_test.zig");
-    _ = @import("xpu_checkpoint_shape_test.zig");
 }
