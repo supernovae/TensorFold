@@ -1,0 +1,231 @@
+{
+  "checkpoint": "TensorFold/Qwen4-35B-A3B-TFQ-Ultra-4.50bpw@76b5c11840f0abd833ff81c7cdd431837a848249",
+  "passed": true,
+  "rows": {
+    "release-color": {
+      "passed": true,
+      "requests": [
+        {
+          "prompt": "release-color",
+          "tokens": 8,
+          "prompt_tokens": 30,
+          "cached_tokens": 0,
+          "token_sha256": "54cd297cbc021ad9a4e38a5b11f1b87995bd1cb99ff3a59de53c27d02f364ea6",
+          "ttft_s": 0.4445947839994915,
+          "decode_tps": 32.12123722689182,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        }
+      ],
+      "aggregate": {
+        "failed": 0,
+        "unmeasured": 0,
+        "aggregate_tps": 32.12123722689182,
+        "steady_overlap_s": null,
+        "measured_decode_requests": 1,
+        "requested_requests": 1,
+        "timed_requests": 1,
+        "makespan_s": 0.6626734960009344,
+        "end_to_end_tps": 12.07231019239182,
+        "timing_valid": true
+      }
+    },
+    "solo-cold": {
+      "passed": true,
+      "requests": [
+        {
+          "prompt": "Color",
+          "tokens": 16,
+          "prompt_tokens": 329,
+          "cached_tokens": 0,
+          "token_sha256": "4210e93e90c3fa02138b4aef718588cb9e50ad842e9ebd549db45a6b7f39196e",
+          "ttft_s": 1.29617424600292,
+          "decode_tps": 32.23649781148897,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        }
+      ],
+      "aggregate": {
+        "failed": 0,
+        "unmeasured": 0,
+        "aggregate_tps": 32.23649781148897,
+        "steady_overlap_s": null,
+        "measured_decode_requests": 1,
+        "requested_requests": 1,
+        "timed_requests": 1,
+        "makespan_s": 1.761614143033512,
+        "end_to_end_tps": 9.082579214792116,
+        "timing_valid": true
+      }
+    },
+    "solo-resumed": {
+      "passed": true,
+      "requests": [
+        {
+          "prompt": "Color",
+          "tokens": 16,
+          "prompt_tokens": 329,
+          "cached_tokens": 328,
+          "token_sha256": "4210e93e90c3fa02138b4aef718588cb9e50ad842e9ebd549db45a6b7f39196e",
+          "ttft_s": 0.03265463002026081,
+          "decode_tps": 32.21777352392411,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        }
+      ],
+      "aggregate": {
+        "failed": 0,
+        "unmeasured": 0,
+        "aggregate_tps": 32.21777352392411,
+        "steady_overlap_s": null,
+        "measured_decode_requests": 1,
+        "requested_requests": 1,
+        "timed_requests": 1,
+        "makespan_s": 0.49832812102977186,
+        "end_to_end_tps": 32.10735923739713,
+        "timing_valid": true
+      }
+    },
+    "four-cold": {
+      "passed": true,
+      "requests": [
+        {
+          "prompt": "Geography",
+          "tokens": 16,
+          "prompt_tokens": 328,
+          "cached_tokens": 0,
+          "token_sha256": "cf95ced3b7da4cc40316bdc56bc7e6eec6048afe0d3a17b9ce7b28d31426f49d",
+          "ttft_s": 5.474167129024863,
+          "decode_tps": 17.976446347359587,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Geometry",
+          "tokens": 16,
+          "prompt_tokens": 327,
+          "cached_tokens": 0,
+          "token_sha256": "e245a9c66ad3763b721ba17980cf386ce3bc2e8f13d3a6d5dea8dcfbe5b95e40",
+          "ttft_s": 3.3622967309784144,
+          "decode_tps": 5.092346289730581,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Numbers",
+          "tokens": 16,
+          "prompt_tokens": 327,
+          "cached_tokens": 0,
+          "token_sha256": "cca28451d03c7a6304aa4d79464f38434a6019f465c5a669e572d465806cfb7d",
+          "ttft_s": 4.641575446992647,
+          "decode_tps": 9.002878702865589,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Botany",
+          "tokens": 16,
+          "prompt_tokens": 329,
+          "cached_tokens": 0,
+          "token_sha256": "55de25282123655c762cdccf289a4ad43b782f35156923a9546fa52db0262772",
+          "ttft_s": 1.2951833159895614,
+          "decode_tps": 2.9923527391398395,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        }
+      ],
+      "aggregate": {
+        "failed": 0,
+        "unmeasured": 0,
+        "aggregate_tps": 11.967676676828537,
+        "steady_overlap_s": 0.8336987890070304,
+        "measured_decode_requests": 4,
+        "requested_requests": 4,
+        "timed_requests": 4,
+        "makespan_s": 6.308779832965229,
+        "end_to_end_tps": 10.144592408437079,
+        "timing_valid": true,
+        "steady_tps": 71.02433637492919
+      }
+    },
+    "four-resumed": {
+      "passed": true,
+      "requests": [
+        {
+          "prompt": "Geography",
+          "tokens": 16,
+          "prompt_tokens": 328,
+          "cached_tokens": 327,
+          "token_sha256": "cf95ced3b7da4cc40316bdc56bc7e6eec6048afe0d3a17b9ce7b28d31426f49d",
+          "ttft_s": 0.315288690966554,
+          "decode_tps": 15.467007993381486,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Geometry",
+          "tokens": 16,
+          "prompt_tokens": 327,
+          "cached_tokens": 326,
+          "token_sha256": "e245a9c66ad3763b721ba17980cf386ce3bc2e8f13d3a6d5dea8dcfbe5b95e40",
+          "ttft_s": 0.1802067899843678,
+          "decode_tps": 13.573555450781413,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Numbers",
+          "tokens": 16,
+          "prompt_tokens": 327,
+          "cached_tokens": 326,
+          "token_sha256": "cca28451d03c7a6304aa4d79464f38434a6019f465c5a669e572d465806cfb7d",
+          "ttft_s": 0.04263689002254978,
+          "decode_tps": 12.073227359839313,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        },
+        {
+          "prompt": "Botany",
+          "tokens": 16,
+          "prompt_tokens": 329,
+          "cached_tokens": 328,
+          "token_sha256": "55de25282123655c762cdccf289a4ad43b782f35156923a9546fa52db0262772",
+          "ttft_s": 0.45030040602432564,
+          "decode_tps": 17.958498871311008,
+          "error": null,
+          "matches_vulkan": true,
+          "passed": true
+        }
+      ],
+      "aggregate": {
+        "failed": 0,
+        "unmeasured": 0,
+        "aggregate_tps": 48.28370877694237,
+        "steady_overlap_s": 0.8349823229946196,
+        "measured_decode_requests": 4,
+        "requested_requests": 4,
+        "timed_requests": 4,
+        "makespan_s": 1.286080498015508,
+        "end_to_end_tps": 49.76360352151787,
+        "timing_valid": true,
+        "steady_tps": 70.40519919434553
+      }
+    }
+  },
+  "tp": 4,
+  "context": 512,
+  "request_slots": 4,
+  "device": "Intel Arc Pro B70",
+  "vram_gib_per_rank": 8.93,
+  "host_ple_gib": 38.1
+}

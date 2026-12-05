@@ -1,0 +1,9 @@
+{
+  "source": "42a80e11605f508c7c249fe71f2c16a3735de42a",
+  "build": "Build Summary: 101/101 steps succeeded; 42/42 tests passed",
+  "contract": "SUMMARY bmg-g31 0xe223 37 kernels: 37 pass gates 1-4, 0 fail, 0 known findings; 25 controls: 25 red as planted, 0 missed; 0 limit problems; gates 11074 ms, limits 0 ms",
+  "four_card_checks": {
+    "ultra": "ultra-tp4-current.json",
+    "micro": "micro-tp4-current.json"
+  }
+}
