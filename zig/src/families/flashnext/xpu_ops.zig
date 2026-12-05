@@ -1,5 +1,6 @@
 //! Qwen3.8 Flash Next device sub-block kernels and batched multi-stream verifyMulti on Intel Xe2.
 const std = @import("std");
+const ze = @import("ze");
 const ld = @import("xpu_load.zig");
 const st = @import("xpu_state.zig");
 const fwd = @import("xpu_forward.zig");
@@ -92,6 +93,9 @@ fn outputPartials(r: *Runner, rk: usize, q: ld.ColumnProjection, x: *anyopaque, 
 }
 
 pub fn hcReadout(d: *Dev, a: *RankActs, hc: HcW, h_ptr: *anyopaque, br_ptr: *anyopaque, inj_in: *anyopaque, has_br: i32, rows: usize) !void {
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .mix;
+    defer d.audit_kind = prev_kind;
     try d.launch(d.k.hc_writeback_norm, .{ .x = 4, .y = @intCast(rows) }, .{ h_ptr, br_ptr, inj_in, hc.scale, a.norm, eps, has_br });
     const ndn_i: i32 = @intCast(hc.n_down);
     const r_i: i32 = @intCast(rows);
@@ -118,6 +122,9 @@ pub fn hcReadout(d: *Dev, a: *RankActs, hc: HcW, h_ptr: *anyopaque, br_ptr: *any
 
 pub fn gdnRank(r: *Runner, rk: usize, lw: *const LayerW, li: usize, rs: *RankSeq, rows: usize, inplace: bool, out_f32: *anyopaque) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .gdn;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const shp = r.shp;
     const nk_i: i32 = @intCast(shp.nk);
@@ -147,6 +154,9 @@ pub fn gdnRank(r: *Runner, rk: usize, lw: *const LayerW, li: usize, rs: *RankSeq
 
 pub fn attnRank(r: *Runner, rk: usize, lw: *const LayerW, kc: *anyopaque, vc: *anyopaque, ikc: *anyopaque, pooled: *anyopaque, pos0: usize, rows: usize, out_f32: *anyopaque) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .attention;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const shp = r.shp;
     const nq_i: i32 = @intCast(shp.nq);
@@ -229,6 +239,9 @@ pub fn finishMoe(r: *Runner, rows: usize, dst: []const *anyopaque) !void {
 
 pub fn moeRank(r: *Runner, rk: usize, lw: *const LayerW, rows: usize, out_f32: *anyopaque) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .moe;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const shp = r.shp;
     const r_i: i32 = @intCast(rows);
@@ -291,6 +304,9 @@ pub fn moeRank(r: *Runner, rk: usize, lw: *const LayerW, rows: usize, out_f32: *
 
 pub fn pleRank(r: *Runner, rk: usize, lw: *const LayerW, rs: *RankSeq, rows: usize, inplace: bool) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .ple;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const r_i: i32 = @intCast(rows);
     try linearBf16(d, lw.ple_key, a.ple_emb, a.ple_keys, rows);
@@ -313,6 +329,9 @@ pub fn pleRank(r: *Runner, rk: usize, lw: *const LayerW, rs: *RankSeq, rows: usi
 
 pub fn gdnMultiRank(r: *Runner, rk: usize, lw: *const LayerW, li: usize, seqs: []*Seq, wins: []const []const u32, total: usize, out_f32: *anyopaque) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .gdn;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const shp = r.shp;
     const nk_i: i32 = @intCast(shp.nk);
@@ -350,6 +369,9 @@ pub fn gdnMultiRank(r: *Runner, rk: usize, lw: *const LayerW, li: usize, seqs: [
 
 pub fn attnMultiRank(r: *Runner, rk: usize, lw: *const LayerW, ai: usize, seqs: []*Seq, wins: []const []const u32, total: usize, out_f32: *anyopaque) !void {
     const d = &r.devs[rk];
+    const prev_kind = d.audit_kind;
+    d.audit_kind = .attention;
+    defer d.audit_kind = prev_kind;
     const a = &r.acts[rk];
     const shp = r.shp;
     const nq_i: i32 = @intCast(shp.nq);
@@ -417,6 +439,10 @@ pub fn attnMultiRank(r: *Runner, rk: usize, lw: *const LayerW, ai: usize, seqs: 
 }
 
 pub fn verifyMulti(r: *Runner, seqs: []*Seq, wins: []const []const u32) !void {
+    const profile = seqs.len == 4 and wins.len == 4 and
+        wins[0].len == 1 and wins[1].len == 1 and wins[2].len == 1 and wins[3].len == 1 and
+        r.auditBegin(.shared, seqs[0].pos);
+    defer if (profile) r.auditEnd(.shared, 4, 4);
     var total: usize = 0;
     for (seqs, wins) |sq, w| {
         if (sq.win_open) try r.keepRowsSeq(sq, sq.win_rows);
@@ -474,11 +500,15 @@ pub fn verifyMulti(r: *Runner, seqs: []*Seq, wins: []const []const u32) !void {
 
     // Gather Layer 1 PLE rows per stream on CPU while GPUs execute Layer 0!
     {
+        const ple_clock = ze.Audit.now();
         var row0: usize = 0;
         for (seqs, wins) |sq, w| {
             try r.ngram.rows(&sq.history, w, r.host_ple[row0 * r.shp.model.hidden ..][0 .. w.len * r.shp.model.hidden]);
             row0 += w.len;
         }
+        if (r.gpus[0].audit) |a| if (a.enabled) {
+            a.host_ple += ze.Audit.now() - ple_clock;
+        };
         for (0..r.tp) |rk| {
             const d = &r.devs[rk];
             const a = &r.acts[rk];
@@ -574,7 +604,11 @@ pub fn verifyMulti(r: *Runner, seqs: []*Seq, wins: []const []const u32) !void {
         a0.part_v.?, a0.part_i.?, a0.part_s.?, a0.out_tok.?, a0.out_best.?,
     });
     try d0.copy(r.host_tok.ptr, a0.out_tok.?, total * 4);
+    const fence = ze.Audit.now();
     try d0.sync();
+    if (d0.g.audit) |a| if (a.enabled) {
+        a.host_readback += ze.Audit.now() - fence;
+    };
     r.last_rows = @intCast(total);
     for (seqs) |sq| sq.win_open = true;
 }

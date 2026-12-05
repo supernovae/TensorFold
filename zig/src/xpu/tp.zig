@@ -241,6 +241,10 @@ pub const TpComm = struct {
         const bytes = count_f32 * 4;
         if (bytes > c.max_bytes or count_f32 % 4 != 0) return error.InvalidAllReduceSize;
 
+        const clock = if (gpus[0].audit) |a| if (a.enabled) ze.Audit.now() else 0 else 0;
+        defer if (clock != 0) {
+            gpus[0].audit.?.host_dispatch += ze.Audit.now() - clock;
+        };
         const s = c.step;
         const slot = s % RING_SLOTS;
         c.step += 1;
@@ -262,13 +266,14 @@ pub const TpComm = struct {
             const groups: ze.GroupCount = .{ .x = (n4 + 255) / 256 };
             for (0..c.tp) |r| {
                 const g = &gpus[r];
+                const timestamp = if (g.audit) |a| a.event(.collective) else null;
                 if (c.tp == 2 and !c.paired_f32) {
                     const k = c.k[r].ar2_f32;
                     try g.arg(k, 0, c.send_buf[0][slot]);
                     try g.arg(k, 1, c.send_buf[1][slot]);
                     try g.arg(k, 2, dst[r]);
                     try g.arg(k, 3, @as(i32, @intCast(n4)));
-                    try ze.check(g.api.zeCommandListAppendLaunchKernel(lists[r], k, &groups, null, 2, &waits));
+                    try ze.check(g.api.zeCommandListAppendLaunchKernel(lists[r], k, &groups, timestamp, 2, &waits));
                 } else {
                     const k = c.k[r].ar4_f32;
                     const a = c.send_buf[0][slot];
@@ -280,7 +285,7 @@ pub const TpComm = struct {
                     for (parts, 0..) |part, idx| try g.arg(k, @intCast(idx), part);
                     try g.arg(k, 4, dst[r]);
                     try g.arg(k, 5, @as(i32, @intCast(n4)));
-                    try ze.check(g.api.zeCommandListAppendLaunchKernel(lists[r], k, &groups, null, @intCast(c.tp), &waits));
+                    try ze.check(g.api.zeCommandListAppendLaunchKernel(lists[r], k, &groups, timestamp, @intCast(c.tp), &waits));
                 }
             }
         } else {

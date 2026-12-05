@@ -184,6 +184,7 @@ pub const Kernels = struct {
 };
 
 pub const Dev = struct {
+    audit_kind: ze.Audit.Kind = .other,
     model: geometry.Shape,
     g: ze.Gpu,
     list: ze.H,
@@ -359,12 +360,31 @@ pub const Dev = struct {
 
     pub fn copy(d: *Dev, dst: *anyopaque, src: *const anyopaque, bytes: usize) !void {
         if (bytes == 0) return;
-        try ze.check(d.g.api.zeCommandListAppendMemoryCopy(d.list, dst, src, bytes, null, 0, null));
+        const clock = if (d.g.audit) |a| if (a.enabled) ze.Audit.now() else 0 else 0;
+        const ev = if (d.g.audit) |a| a.event(.copy) else null;
+        try ze.check(d.g.api.zeCommandListAppendMemoryCopy(d.list, dst, src, bytes, ev, 0, null));
+        if (clock != 0) d.g.audit.?.host_dispatch += ze.Audit.now() - clock;
     }
 
     pub fn launch(d: *Dev, k: ze.H, groups: ze.GroupCount, args: anytype) !void {
+        const clock = if (d.g.audit) |a| if (a.enabled) ze.Audit.now() else 0 else 0;
         inline for (args, 0..) |v, i| try d.g.arg(k, @intCast(i), v);
-        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, null, 0, null));
+        const kind: ze.Audit.Kind = blk: {
+            if (d.tfq) |kernels| {
+                if (k == kernels.prepare) break :blk .packed_prepare;
+                if (k == kernels.project) break :blk .packed_project;
+                if (k == kernels.sum or k == kernels.shared) break :blk .packed_sum;
+                if (k == kernels.dense) break :blk .dense_bf16;
+                if (k == kernels.hc_down) break :blk .hc_down;
+                if (k == kernels.hc_upmix) break :blk .hc_upmix;
+            }
+            if (k == d.k.qsa_scores or k == d.k.qsa_select or k == d.k.qsa_pool) break :blk .qsa;
+            if (k == d.k.logits_part or k == d.k.logits_best) break :blk .head;
+            break :blk d.audit_kind;
+        };
+        const ev = if (d.g.audit) |a| a.event(kind) else null;
+        try ze.check(d.g.api.zeCommandListAppendLaunchKernel(d.list, k, &groups, ev, 0, null));
+        if (clock != 0) d.g.audit.?.host_dispatch += ze.Audit.now() - clock;
     }
 };
 
