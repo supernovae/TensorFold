@@ -50,6 +50,7 @@ pub fn Xpu(comptime S: type) type {
         const has_probs = @hasDecl(S.Engine, "draftFirstProbs");
         const has_solo = @hasDecl(S, "soloRows");
         const has_dflash = @hasDecl(S.Engine, "DFlash");
+        const max_io_rows = if (@hasDecl(S.Engine, "max_verify_batch_rows")) S.Engine.max_verify_batch_rows else max_rows;
         /// A stream's sequence, its held drafts, its last window's unkept rows and where that window started.
         pub const Lane = struct {
             seq: *Seq,
@@ -87,6 +88,13 @@ pub fn Xpu(comptime S: type) type {
             return if (has_dflash) self.e.dflash != null else false;
         }
 
+        fn verifyBatchRows(self: *const Self) u32 {
+            if (comptime @hasDecl(S.Engine, "max_verify_batch_rows")) {
+                if (self.externalDraft()) return S.Engine.max_verify_batch_rows;
+            }
+            return max_rows;
+        }
+
         fn drafting(self: *const Self) bool {
             if (comptime @hasDecl(S.Engine, "copy_only")) return true; // copy drafts of the lane core, no head
             return if (comptime has_head) self.e.head != null else false;
@@ -117,7 +125,7 @@ pub fn Xpu(comptime S: type) type {
         /// Times windows of 1 to 16 rows and a head step for the depth rule (drafting engines only).
         pub fn measure(self: *Self) !void {
             if (comptime !has_head) return;
-            if (self.sequenceLanes()) self.row_logits = try self.gpa.alloc(f32, max_rows * self.e.vocab());
+            if (self.sequenceLanes()) self.row_logits = try self.gpa.alloc(f32, self.verifyBatchRows() * self.e.vocab());
             if (!self.drafting()) return;
             var ms: [max_rows]f64 = undefined;
             self.mtp_ms = try self.e.timeRounds(&ms);
@@ -177,7 +185,7 @@ pub fn Xpu(comptime S: type) type {
                 .window_costs = self.costs[0..max_rows],
                 .mtp_step_ms = self.mtp_ms,
                 .hidden_rows = self.streams > 1, // a round's windows of several streams, one after another
-                .batch_rows = if (@hasDecl(S.Engine, "verifyMulti")) max_rows else max_rows * self.streams,
+                .batch_rows = if (@hasDecl(S.Engine, "verifyMulti")) self.verifyBatchRows() else max_rows * self.streams,
                 .max_streams = self.streams,
             };
         }
@@ -194,7 +202,7 @@ pub fn Xpu(comptime S: type) type {
             if (comptime !has_head) unreachable;
             const greedy = if (sampling) |s| s.temperature <= 0 else true;
             if (greedy) {
-                var g: [max_rows]i32 = undefined;
+                var g: [max_io_rows]i32 = undefined;
                 try self.e.rowTokens(g[0 .. base + rows]);
                 for (out[0..rows], g[base .. base + rows]) |*o, t| o.* = @intCast(t);
                 return;
@@ -437,7 +445,7 @@ pub fn Xpu(comptime S: type) type {
             }
         }
 
-        /// Several streams' windows in one shared forward (up to 16 rows per sub-batch), each row on its own sequence.
+        /// Several streams' windows in one shared forward, each row on its own sequence.
         fn verifyShared(self: *Self, windows: []const be.Window, out: []be.Verified) !void {
             if (comptime !(has_head and @hasDecl(S.Engine, "verifyMulti"))) unreachable;
             const e = self.e;
@@ -454,7 +462,7 @@ pub fn Xpu(comptime S: type) type {
                     if (w.parents != null) return error.TreesNotBuilt;
                     const rows = w.rows();
                     if (rows > max_rows) return error.WindowTooWide;
-                    if (total + rows > max_rows) break;
+                    if (total + rows > self.verifyBatchRows()) break;
                     const l = try self.bound(w.stream);
                     try self.settle(l, null);
                     for (w.positions, 0..) |p, r| if (p != e.m.pos + 1 + r) return error.PositionMismatch;
