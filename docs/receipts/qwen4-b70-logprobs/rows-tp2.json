@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "sha": "ebcf9296c3c03b4c89fbae90f6fcfd7b7819288713b948790b8201fb6ed90fee",
+      "rows": 24,
+      "cached": 30
+    },
+    {
+      "sha": "5480c89f9979dea7c38f6a90203c04aa2b1e05ac0a5c200a784ccafe42766076",
+      "rows": 24,
+      "cached": 27
+    },
+    {
+      "sha": "cd6b0bdef58e0694ea74e3695bf70773a7e4d3e55147b33f1cb606cc305a2a90",
+      "rows": 0,
+      "cached": 28
+    },
+    {
+      "sha": "bca4f3e628329764b871ef339703c4f4c33c8ebd4ec8659f2a5fb7d419aa14e0",
+      "rows": 24,
+      "cached": 30
+    }
+  ],
+  "common_overlap_seconds": 0.6184086030116305
+}
