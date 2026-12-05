@@ -142,6 +142,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         .drafter = dflash,
         .draft_peers = try settings.read(bool, "XPU_DFLASH2_BATCH_PEERS", false),
         .verify_narrow = try settings.read(u32, "XPU_DFLASH2_VERIFY_NARROW", 0),
+        .wide_draft_verify = try settings.read(bool, "XPU_DFLASH2_WIDE_VERIFY", false),
+        .reuse_draft_sequences = try settings.read(bool, "XPU_DFLASH2_REUSE_STREAMS", false),
         .busy_rows = chunks.busy,
         .solo_rows = chunks.solo,
         .mtp_drafts = mtp_depth,
