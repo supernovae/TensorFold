@@ -54,6 +54,7 @@ fn argsOf(symbol: []const u8) u32 {
         .{ "fn_route_topk", 3 },
         .{ "fn_ultra_dense", 6 },
         .{ "fn_ultra_dense_pair", 6 },
+        .{ "fn_ultra_dense_quad", 6 },
         .{ "fn_ultra_hc_down", 5 },
         .{ "fn_ultra_hc_upmix", 4 },
         .{ "add_rmsnorm", 14 },
