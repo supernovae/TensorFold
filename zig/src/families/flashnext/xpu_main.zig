@@ -8,6 +8,8 @@ const gpa = std.heap.c_allocator;
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const argv = try init.minimal.args.toSlice(init.arena.allocator());
+    if (argv.len == 4 and std.mem.eql(u8, argv[2], "--review-logits"))
+        return @import("xpu_review_matrix.zig").run(io, argv[1], try std.fmt.parseInt(usize, argv[3], 10));
     if (argv.len < 3) {
         std.debug.print("usage: xpu-flashnext MODEL_DIR (--check-checkpoint | --bench=N | --sweep-chunks=N | --teacher-forced=IDS_FILE | IDS_FILE) [STEPS]\n", .{});
         return;

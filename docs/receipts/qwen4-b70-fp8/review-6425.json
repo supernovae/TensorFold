@@ -1,0 +1,141 @@
+{
+  "base_commit": "86ccfdca108765227cb098cd693924b0cbc3501f",
+  "reviewed_commit": "dac3cdc724ecb1f88d6649651fcf4e844e575641",
+  "fp8": "Qwen/Qwen4-35B-A3B-FP8@4d35041fcd017a5608bd83bb65388757919d029c",
+  "mlx": "TensorFold/Qwen3.8-Flash-Next-MLX-4bit-MTP@2b170fa6309d5d1ee380b35636075fac7945f286",
+  "device": "Intel Arc Pro B70 32 GiB",
+  "context": 4096,
+  "prefill_chunks": [
+    16,
+    17,
+    17
+  ],
+  "eos_index": 31,
+  "float32_words_per_row": 248320,
+  "hash": "SHA-256 of all little-endian FP32 bytes; width summaries hash the concatenated binary row digests ordered by lane then step",
+  "row_key": "streams/lane/step",
+  "results": {
+    "mergebase-mlx-tp2": {
+      "exit": 143,
+      "rows": 0,
+      "repeat_equal": false,
+      "sha256_by_width": {},
+      "row_digests": {},
+      "level_zero_result": "ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY (0x70000003)",
+      "termination": "SIGTERM after the failed allocation"
+    },
+    "mergebase-mlx-tp4": {
+      "exit": 0,
+      "rows": 30,
+      "repeat_equal": true,
+      "sha256_by_width": {
+        "1": "61b756072a3d93a23fe8289382a06ef8339b8df9eb2ecb40617176eba2a0d3cf",
+        "2": "33fff5a2dd408cff4f473b27e7ff67afb50362b7fef5aa785b925ee86efd9010"
+      },
+      "row_digests": {
+        "1/0/0": "8d7cce444a62d40c0f1ff1c5cf033f01b189ea7830311b3c937d559e62ef177c",
+        "1/0/1": "3a8ed54810c7a5fa23e2c26212f4d19fdc962831458979e5ae8e7e47af292336",
+        "1/0/2": "03e5e867751f7c308ff1702c240581dd2a559494c4d92bbb2b9d8728a20e6e3f",
+        "1/0/3": "2b9403072f0b2114bcccada06f0b73aca2c5b073067b8f0edea3dafa43e948cb",
+        "1/0/4": "8fa06c7c2937832428f9d02b479c9dc395cd082ab51580006c4da54548b8dc81",
+        "2/0/0": "8d7cce444a62d40c0f1ff1c5cf033f01b189ea7830311b3c937d559e62ef177c",
+        "2/0/1": "3a8ed54810c7a5fa23e2c26212f4d19fdc962831458979e5ae8e7e47af292336",
+        "2/0/2": "03e5e867751f7c308ff1702c240581dd2a559494c4d92bbb2b9d8728a20e6e3f",
+        "2/0/3": "2b9403072f0b2114bcccada06f0b73aca2c5b073067b8f0edea3dafa43e948cb",
+        "2/0/4": "8fa06c7c2937832428f9d02b479c9dc395cd082ab51580006c4da54548b8dc81",
+        "2/1/0": "b0319e1340bbeb7897ec0e93ecf38c63f2dbad1439f3e8a151b12bf2e672e81d",
+        "2/1/1": "f1fdc41ae07952e41afb31a1ecb69f957c47fb7ea16cf37143d5c0af3db7ee58",
+        "2/1/2": "4af2a714d40f6b094f992d97b2bb9a5df573531362408762d31e641a40136cc6",
+        "2/1/3": "bec74c3743c2a4f118337c4704514c420afc234a4b5d78aad752e2d329429e65",
+        "2/1/4": "2ea7e6ad8e993f7f942e4c277134ac0629b97fafb78d46499000a9736848eb68"
+      }
+    },
+    "reviewed-fp8-tp2": {
+      "exit": 0,
+      "rows": 30,
+      "repeat_equal": true,
+      "sha256_by_width": {
+        "1": "9193a943ddb883fa8cc3a7bb996252246d6e605d08b8e38b8191565b787f4d78",
+        "2": "c4d9c5ab8262bc632b625e8f2a1c1ab14958209f20fb9d264304c8aba58fb917"
+      },
+      "row_digests": {
+        "1/0/0": "32bf47c4cd2908db9a8215cda2213fc337a9f47a84698e3d84252e4e00330836",
+        "1/0/1": "7c5048de20b32bf97611617a1fd42aa478c8c273d51481de8d2e28f9c1fa9309",
+        "1/0/2": "e5f8c876b5381f69c821dfbec3f6a246d94b9da8ee7c738394d80cb4cfa2579b",
+        "1/0/3": "c309af9437989a63398efaa897db3ce8300adc6a17e3b08e40d25abfa57ae471",
+        "1/0/4": "5015240f84850ae6ef943022bb8a0f02c8b5d0f35f4109356d4f2768a2487005",
+        "2/0/0": "32bf47c4cd2908db9a8215cda2213fc337a9f47a84698e3d84252e4e00330836",
+        "2/0/1": "7c5048de20b32bf97611617a1fd42aa478c8c273d51481de8d2e28f9c1fa9309",
+        "2/0/2": "e5f8c876b5381f69c821dfbec3f6a246d94b9da8ee7c738394d80cb4cfa2579b",
+        "2/0/3": "c309af9437989a63398efaa897db3ce8300adc6a17e3b08e40d25abfa57ae471",
+        "2/0/4": "5015240f84850ae6ef943022bb8a0f02c8b5d0f35f4109356d4f2768a2487005",
+        "2/1/0": "743acc3fd9d1fb41af9fb00fd6934ca055c125fa067ee7d7aa537056c28dff1d",
+        "2/1/1": "c7f54210ab3af8a39a6f7976fbec88b8c03727032c54627877664093b25b3809",
+        "2/1/2": "df8cded38b9afcd0ba582af4ca924f9a197c34ac96f7ed9cfdbc28f716331184",
+        "2/1/3": "d09aa45e0440bd91bddb94b0f04c537f605a149d73d587d80714a5e5008ecb75",
+        "2/1/4": "27cb7947b4ac8429c360264bf2c50ca5eb0de4106f5ba43f2b523de0230c91b3"
+      }
+    },
+    "reviewed-fp8-tp4": {
+      "exit": 0,
+      "rows": 30,
+      "repeat_equal": true,
+      "sha256_by_width": {
+        "1": "9193a943ddb883fa8cc3a7bb996252246d6e605d08b8e38b8191565b787f4d78",
+        "2": "c4d9c5ab8262bc632b625e8f2a1c1ab14958209f20fb9d264304c8aba58fb917"
+      },
+      "row_digests": {
+        "1/0/0": "32bf47c4cd2908db9a8215cda2213fc337a9f47a84698e3d84252e4e00330836",
+        "1/0/1": "7c5048de20b32bf97611617a1fd42aa478c8c273d51481de8d2e28f9c1fa9309",
+        "1/0/2": "e5f8c876b5381f69c821dfbec3f6a246d94b9da8ee7c738394d80cb4cfa2579b",
+        "1/0/3": "c309af9437989a63398efaa897db3ce8300adc6a17e3b08e40d25abfa57ae471",
+        "1/0/4": "5015240f84850ae6ef943022bb8a0f02c8b5d0f35f4109356d4f2768a2487005",
+        "2/0/0": "32bf47c4cd2908db9a8215cda2213fc337a9f47a84698e3d84252e4e00330836",
+        "2/0/1": "7c5048de20b32bf97611617a1fd42aa478c8c273d51481de8d2e28f9c1fa9309",
+        "2/0/2": "e5f8c876b5381f69c821dfbec3f6a246d94b9da8ee7c738394d80cb4cfa2579b",
+        "2/0/3": "c309af9437989a63398efaa897db3ce8300adc6a17e3b08e40d25abfa57ae471",
+        "2/0/4": "5015240f84850ae6ef943022bb8a0f02c8b5d0f35f4109356d4f2768a2487005",
+        "2/1/0": "743acc3fd9d1fb41af9fb00fd6934ca055c125fa067ee7d7aa537056c28dff1d",
+        "2/1/1": "c7f54210ab3af8a39a6f7976fbec88b8c03727032c54627877664093b25b3809",
+        "2/1/2": "df8cded38b9afcd0ba582af4ca924f9a197c34ac96f7ed9cfdbc28f716331184",
+        "2/1/3": "d09aa45e0440bd91bddb94b0f04c537f605a149d73d587d80714a5e5008ecb75",
+        "2/1/4": "27cb7947b4ac8429c360264bf2c50ca5eb0de4106f5ba43f2b523de0230c91b3"
+      }
+    },
+    "reviewed-mlx-tp2": {
+      "exit": 143,
+      "rows": 0,
+      "repeat_equal": false,
+      "sha256_by_width": {},
+      "row_digests": {},
+      "level_zero_result": "ZE_RESULT_ERROR_OUT_OF_DEVICE_MEMORY (0x70000003)",
+      "termination": "SIGTERM after the failed allocation"
+    },
+    "reviewed-mlx-tp4": {
+      "exit": 0,
+      "rows": 30,
+      "repeat_equal": true,
+      "sha256_by_width": {
+        "1": "61b756072a3d93a23fe8289382a06ef8339b8df9eb2ecb40617176eba2a0d3cf",
+        "2": "33fff5a2dd408cff4f473b27e7ff67afb50362b7fef5aa785b925ee86efd9010"
+      },
+      "row_digests": {
+        "1/0/0": "8d7cce444a62d40c0f1ff1c5cf033f01b189ea7830311b3c937d559e62ef177c",
+        "1/0/1": "3a8ed54810c7a5fa23e2c26212f4d19fdc962831458979e5ae8e7e47af292336",
+        "1/0/2": "03e5e867751f7c308ff1702c240581dd2a559494c4d92bbb2b9d8728a20e6e3f",
+        "1/0/3": "2b9403072f0b2114bcccada06f0b73aca2c5b073067b8f0edea3dafa43e948cb",
+        "1/0/4": "8fa06c7c2937832428f9d02b479c9dc395cd082ab51580006c4da54548b8dc81",
+        "2/0/0": "8d7cce444a62d40c0f1ff1c5cf033f01b189ea7830311b3c937d559e62ef177c",
+        "2/0/1": "3a8ed54810c7a5fa23e2c26212f4d19fdc962831458979e5ae8e7e47af292336",
+        "2/0/2": "03e5e867751f7c308ff1702c240581dd2a559494c4d92bbb2b9d8728a20e6e3f",
+        "2/0/3": "2b9403072f0b2114bcccada06f0b73aca2c5b073067b8f0edea3dafa43e948cb",
+        "2/0/4": "8fa06c7c2937832428f9d02b479c9dc395cd082ab51580006c4da54548b8dc81",
+        "2/1/0": "b0319e1340bbeb7897ec0e93ecf38c63f2dbad1439f3e8a151b12bf2e672e81d",
+        "2/1/1": "f1fdc41ae07952e41afb31a1ecb69f957c47fb7ea16cf37143d5c0af3db7ee58",
+        "2/1/2": "4af2a714d40f6b094f992d97b2bb9a5df573531362408762d31e641a40136cc6",
+        "2/1/3": "bec74c3743c2a4f118337c4704514c420afc234a4b5d78aad752e2d329429e65",
+        "2/1/4": "2ea7e6ad8e993f7f942e4c277134ac0629b97fafb78d46499000a9736848eb68"
+      }
+    }
+  }
+}
