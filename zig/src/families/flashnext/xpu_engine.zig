@@ -1,9 +1,9 @@
 //! Qwen3.8 Flash Next (qwen4_exp) XPU Engine adapter for `native/xpu_lane.zig` and standalone `xpu-flashnext`.
 const std = @import("std");
+pub const dflash2 = @import("xpu_dflash2.zig");
 pub const ple = @import("xpu_ple.zig");
 pub const ld = @import("xpu_load.zig");
 pub const fwd = @import("xpu_forward.zig");
-pub const dflash2 = @import("xpu_dflash2.zig");
 
 pub fn nowNs() u64 {
     var ts: std.c.timespec = undefined;
