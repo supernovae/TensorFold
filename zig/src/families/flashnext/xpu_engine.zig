@@ -426,3 +426,7 @@ test "Qwen4 FP8 rank geometry" {
         try std.testing.expectEqual(@as(usize, 512) / tp, shape.sh_w);
     }
 }
+
+test {
+    _ = @import("xpu_shape_test.zig");
+}
