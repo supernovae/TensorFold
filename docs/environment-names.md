@@ -880,6 +880,7 @@ reports the setting's own value, does not count as logging.
 | `XPU_COPY_MATCH` | tool, test | other |
 | `XPU_CTX` | tool | other |
 | `XPU_DEVICE_ID` | tool, test | other |
+| `XPU_DFLASH2_BATCH_PEERS` | tool, test | other |
 | `XPU_DRAFTER` | tool | loads |
 | `XPU_DUMP` | tool, test | writes-content |
 | `XPU_DUMP_H` | tool, test | writes-content |
