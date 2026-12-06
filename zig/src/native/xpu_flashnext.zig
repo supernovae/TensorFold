@@ -39,7 +39,7 @@ pub fn parseChunkOpts(chunk_raw: ?[]const u8, solo_raw: ?[]const u8) !struct { b
         break :blk n;
     } else fn_xpu.ld.chunk_rows;
     const solo: usize = if (solo_raw) |s|
-        lanes.solo_chunk.parse(s, .{ .busy = busy, .most = max_c }) catch return error.BadChunkSolo
+        lanes.solo_chunk.parse(s, .{ .busy = busy, .most = fn_xpu.ld.max_qwen4_solo_rows }) catch return error.BadChunkSolo
     else
         @max(busy, fn_xpu.ld.default_solo_rows);
     return .{ .busy = @intCast(busy), .solo = @intCast(solo) };
@@ -123,11 +123,11 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
     const chunk_busy: u32 = try settings.read(u32, "XPU_CHUNK", @intCast(fn_xpu.ld.chunk_rows));
     const solo_default: u32 = @max(chunk_busy, @as(u32, @intCast(fn_xpu.ld.default_solo_rows)));
     const chunk_solo: u32 = try settings.read(u32, "XPU_CHUNK_SOLO", solo_default);
-    if (chunk_solo < chunk_busy or chunk_solo > fn_xpu.ld.max_chunk_rows) {
+    if (chunk_solo < chunk_busy or chunk_solo > fn_xpu.ld.max_qwen4_solo_rows) {
         problem.* = try std.fmt.allocPrint(
             a,
             "invalid XPU_CHUNK_SOLO: expected a whole row count from {d} to {d}",
-            .{ chunk_busy, fn_xpu.ld.max_chunk_rows },
+            .{ chunk_busy, fn_xpu.ld.max_qwen4_solo_rows },
         );
         return null;
     }

@@ -50,7 +50,6 @@ pub const Engine = struct {
     mtp_conf: f64,
     load_seconds: f64,
     head: ?u8 = null,
-    verify_audit_left: u32 = 10,
     verify_narrow: u32 = 0,
     wide_draft_verify: bool = false,
     dflash: ?*dflash2.Draft = null,
@@ -222,8 +221,6 @@ pub const Engine = struct {
             total += tokens.len;
         }
         if (total == 0 or total > ld.max_verify_rows) return error.WindowTooWide;
-        const audit = slots_in.len == 4 and e.verify_audit_left > 0 and sqs[0].pos >= 16_384;
-        const begin = if (audit) nowNs() else 0;
         {
             if (e.dflash) |d| e.r.tap_capture = d.capture(total);
             defer e.r.tap_capture = null;
@@ -240,10 +237,6 @@ pub const Engine = struct {
                 try d.saveWindow(slot, total, first, ids.len);
                 first += ids.len;
             }
-        }
-        if (audit) {
-            e.verify_audit_left -= 1;
-            std.debug.print("VERIFY4 rows={d} ns={d}\n", .{ total, nowNs() - begin });
         }
     }
 
@@ -303,7 +296,7 @@ pub const Engine = struct {
             const last = (t + n == prompt.len);
             if (e.dflash) |d| {
                 try e.forwardWithTaps(prompt[t .. t + n], true, if (last) .last else .none);
-                try d.absorbCapture(e.r.cur.slot, n, 0, t, n);
+                try d.absorbPrefill(e.r.cur.slot, t, n);
             } else try e.r.forwardPass(prompt[t .. t + n], true, if (last) .last else .none, save_dsts);
             e.m.pos = e.r.cur.pos;
             const absorb = if (last) n - 1 else n;
@@ -444,6 +437,10 @@ pub const Engine = struct {
         return median(&runs);
     }
 };
+
+test {
+    _ = @import("xpu_dflash2_taps.zig");
+}
 
 test "flashnext xpu: TP={1,2,4} sharding geometry and invalid degree refusal" {
     try std.testing.expectError(error.InvalidTpDegree, ld.TpShape.forTp(0));

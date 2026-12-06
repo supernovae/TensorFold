@@ -263,7 +263,7 @@ pub const Draft = struct {
     }
 
     pub fn capture(self: *const Draft, rows: usize) captures.Capture {
-        return .{ .device = self.b.taps, .rows = rows };
+        return .{ .device = self.b.taps, .rows = rows, .skip = rows -| context_rows };
     }
 
     fn openSlot(self: *Draft, id: u32) !*Slot {
@@ -311,18 +311,23 @@ pub const Draft = struct {
 
     pub fn absorbWindow(self: *Draft, id: u32, first: usize, rows: usize) !void {
         const s = try self.openSlot(id);
-        try self.absorb(s.taps, id, window_rows, 0, first, rows);
+        try self.absorb(s.taps, id, window_rows, 0, first, rows, 0);
     }
 
     pub fn absorbCapture(self: *Draft, id: u32, stride: usize, skip: usize, first: usize, rows: usize) !void {
-        try self.absorb(self.b.taps, id, stride, skip, first, rows);
+        try self.absorb(self.b.taps, id, stride, skip, first, rows, 0);
     }
 
-    fn absorb(self: *Draft, source: *anyopaque, id: u32, stride: usize, skip: usize, first: usize, rows: usize) !void {
+    pub fn absorbPrefill(self: *Draft, id: u32, first: usize, rows: usize) !void {
+        const kept = @min(rows, context_rows);
+        try self.absorb(self.b.taps, id, kept, 0, first, kept, rows - kept);
+    }
+
+    fn absorb(self: *Draft, source: *anyopaque, id: u32, stride: usize, skip: usize, first: usize, rows: usize, discarded: usize) !void {
         const s = try self.openSlot(id);
         if (rows == 0 or rows > context_rows or skip + rows > stride) return error.DraftWindowTooWide;
         if (s.end != first and s.end != 0) return error.DraftContextGap;
-        for (self.host.positions[0..rows], 0..) |*pos, i| pos.* = .{ @intCast(first + i), @intCast(id) };
+        for (self.host.positions[0..rows], 0..) |*pos, i| pos.* = .{ @intCast(first + discarded + i), @intCast(id) };
         const d = self.d;
         try d.copy(self.b.positions, &self.host.positions, rows * 8);
         try d.launch(self.k.taps, .{ .x = @intCast(rows), .y = layers_n, .z = width / 256 }, .{
@@ -337,7 +342,7 @@ pub const Draft = struct {
             try self.cacheValue(rows, i);
         }
         try d.sync();
-        s.end = first + rows;
+        s.end = first + discarded + rows;
     }
 
     fn rms(self: *Draft, x: *anyopaque, weight: *anyopaque, y: *anyopaque, rows: usize) !void {

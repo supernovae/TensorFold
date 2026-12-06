@@ -24,7 +24,7 @@ pub fn run(e: *eng.Engine, io: std.Io, target: []const u8, dir: []const u8, ids:
     const kept_from = ids.len -| draft.context_rows;
     var pos: usize = 0;
     while (pos < ids.len) {
-        const rows = @min(@as(usize, e.solo_rows), ids.len - pos);
+        const rows = @min(@as(usize, e.solo_rows), draft.context_rows, ids.len - pos);
         const stop = pos + rows;
         if (stop > kept_from) r.tap_capture = drafter.capture(rows);
         r.forwardPass(ids[pos..stop], true, if (stop == ids.len) .last else .none, null) catch |err| {
