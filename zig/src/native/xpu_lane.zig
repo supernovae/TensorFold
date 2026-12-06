@@ -12,34 +12,7 @@ pub const Error = error{ PromptTooLong, PositionMismatch, WindowTooWide, NotPipe
 /// Rows of a drafted window at most (the pending token and up to 15 drafts).
 const max_rows = 16;
 
-/// The top_k largest logits (all if 0, ties to the lower id) are the candidates; the keyed sampler picks one.
-pub fn draw(gpa: std.mem.Allocator, logits: []const f32, s: lanes.Sampling, position: u64) !u32 {
-    const k: usize = if (s.top_k == 0) logits.len else @min(logits.len, s.top_k);
-    const values = try gpa.alloc(f64, k);
-    defer gpa.free(values);
-    const ids = try gpa.alloc(u64, k);
-    defer gpa.free(ids);
-    var filled: usize = 0;
-    for (logits, 0..) |word, id| {
-        const x: f64 = word;
-        if (!std.math.isFinite(x)) return error.NonfiniteLogits;
-        if (k == logits.len) {
-            values[id] = x;
-            ids[id] = id;
-            continue;
-        }
-        if (filled == k and x <= values[k - 1]) continue;
-        var at = @min(filled, k - 1);
-        while (at > 0 and x > values[at - 1]) : (at -= 1) {
-            values[at] = values[at - 1];
-            ids[at] = ids[at - 1];
-        }
-        values[at] = x;
-        ids[at] = id;
-        filled = @min(filled + 1, k);
-    }
-    return @intCast(try lanes.sampling.choose(gpa, values, ids, position, s));
-}
+pub const draw = @import("xpu_sampling.zig").draw;
 
 /// The backend over the family `S`: its Engine and promptRows (rows of one prompt window; above 16, pdense rows).
 pub fn Xpu(comptime S: type) type {
@@ -50,6 +23,7 @@ pub fn Xpu(comptime S: type) type {
         const has_probs = @hasDecl(S.Engine, "draftFirstProbs");
         const has_solo = @hasDecl(S, "soloRows");
         const has_dflash = @hasDecl(S.Engine, "DFlash");
+        const max_io_rows = if (@hasDecl(S.Engine, "max_verify_batch_rows")) S.Engine.max_verify_batch_rows else max_rows;
         /// A stream's sequence, its held drafts, its last window's unkept rows and where that window started.
         pub const Lane = struct {
             seq: *Seq,
@@ -87,6 +61,13 @@ pub fn Xpu(comptime S: type) type {
             return if (has_dflash) self.e.dflash != null else false;
         }
 
+        fn verifyBatchRows(self: *const Self) u32 {
+            if (comptime @hasDecl(S.Engine, "wideVerify")) {
+                if (self.e.wideVerify()) return S.Engine.max_verify_batch_rows;
+            }
+            return max_rows;
+        }
+
         fn drafting(self: *const Self) bool {
             if (comptime @hasDecl(S.Engine, "copy_only")) return true; // copy drafts of the lane core, no head
             return if (comptime has_head) self.e.head != null else false;
@@ -117,7 +98,7 @@ pub fn Xpu(comptime S: type) type {
         /// Times windows of 1 to 16 rows and a head step for the depth rule (drafting engines only).
         pub fn measure(self: *Self) !void {
             if (comptime !has_head) return;
-            if (self.sequenceLanes()) self.row_logits = try self.gpa.alloc(f32, max_rows * self.e.vocab());
+            if (self.sequenceLanes()) self.row_logits = try self.gpa.alloc(f32, self.verifyBatchRows() * self.e.vocab());
             if (!self.drafting()) return;
             var ms: [max_rows]f64 = undefined;
             self.mtp_ms = try self.e.timeRounds(&ms);
@@ -177,7 +158,7 @@ pub fn Xpu(comptime S: type) type {
                 .window_costs = self.costs[0..max_rows],
                 .mtp_step_ms = self.mtp_ms,
                 .hidden_rows = self.streams > 1, // a round's windows of several streams, one after another
-                .batch_rows = if (@hasDecl(S.Engine, "verifyMulti")) max_rows else max_rows * self.streams,
+                .batch_rows = if (@hasDecl(S.Engine, "verifyMulti")) self.verifyBatchRows() else max_rows * self.streams,
                 .max_streams = self.streams,
             };
         }
@@ -194,7 +175,7 @@ pub fn Xpu(comptime S: type) type {
             if (comptime !has_head) unreachable;
             const greedy = if (sampling) |s| s.temperature <= 0 else true;
             if (greedy) {
-                var g: [max_rows]i32 = undefined;
+                var g: [max_io_rows]i32 = undefined;
                 try self.e.rowTokens(g[0 .. base + rows]);
                 for (out[0..rows], g[base .. base + rows]) |*o, t| o.* = @intCast(t);
                 return;
@@ -437,7 +418,7 @@ pub fn Xpu(comptime S: type) type {
             }
         }
 
-        /// Several streams' windows in one shared forward (up to 16 rows per sub-batch), each row on its own sequence.
+        /// Several streams' windows in one shared forward, each row on its own sequence.
         fn verifyShared(self: *Self, windows: []const be.Window, out: []be.Verified) !void {
             if (comptime !(has_head and @hasDecl(S.Engine, "verifyMulti"))) unreachable;
             const e = self.e;
@@ -454,7 +435,7 @@ pub fn Xpu(comptime S: type) type {
                     if (w.parents != null) return error.TreesNotBuilt;
                     const rows = w.rows();
                     if (rows > max_rows) return error.WindowTooWide;
-                    if (total + rows > max_rows) break;
+                    if (total + rows > self.verifyBatchRows()) break;
                     const l = try self.bound(w.stream);
                     try self.settle(l, null);
                     for (w.positions, 0..) |p, r| if (p != e.m.pos + 1 + r) return error.PositionMismatch;
@@ -570,31 +551,4 @@ pub fn explain(_: ?*anyopaque, err: anyerror) ?[]const u8 {
         error.ShuttingDown => "the server is shutting down",
         else => null,
     };
-}
-
-test "a sampled draw is keyed: same seed and position repeat, top_k 1 is the argmax, ties go to the lower id" {
-    const gpa = std.testing.allocator;
-    var logits: [64]f32 = undefined;
-    for (&logits, 0..) |*x, i| x.* = @as(f32, @floatFromInt((i * 37) % 17)) / 4.0;
-    logits[9] = 9.0;
-    logits[40] = 9.0; // tie for the maximum: the lower id wins the top_k 1 draw
-    const s: lanes.Sampling = .{ .seed = 77, .temperature = 0.8, .top_k = 20, .top_p = 0.95 };
-    for ([_]u64{ 0, 5, 1000 }) |pos| try std.testing.expectEqual(try draw(gpa, &logits, s, pos), try draw(gpa, &logits, s, pos));
-    try std.testing.expectEqual(@as(u32, 9), try draw(gpa, &logits, .{ .seed = 1, .temperature = 1.0, .top_k = 1 }, 3));
-}
-
-test "draws over many positions follow the softmax of the temperature-scaled logits" {
-    const gpa = std.testing.allocator;
-    const logits = [_]f32{ 2.0, 1.0, 0.0, -1.0 };
-    const t = 1.0;
-    var p: [4]f64 = undefined;
-    var z: f64 = 0;
-    for (logits, 0..) |x, i| {
-        p[i] = @exp(@as(f64, x) / t);
-        z += p[i];
-    }
-    var count: [4]u32 = @splat(0);
-    const n: u32 = 40000;
-    for (0..n) |pos| count[try draw(gpa, &logits, .{ .seed = 5, .temperature = t, .top_k = 0, .top_p = 1.0 }, pos)] += 1;
-    for (count, p) |c, w| try std.testing.expectApproxEqAbs(w / z, @as(f64, @floatFromInt(c)) / n, 0.01);
 }
