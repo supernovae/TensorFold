@@ -3,7 +3,6 @@ const lanes = @import("lanes");
 
 pub fn hold(self: anytype, requests: []const lanes.backend.DraftRequest) !void {
     const Draft = @TypeOf(self.e.*).DFlash;
-    const d = self.e.dflash orelse return error.NoDraftHead;
     var batch: [Draft.max_streams]Draft.Request = undefined;
     if (requests.len > batch.len) return error.TooManyDraftStreams;
     var n: usize = 0;
@@ -30,7 +29,7 @@ pub fn hold(self: anytype, requests: []const lanes.backend.DraftRequest) !void {
         l.held_n = depth;
         n += 1;
     }
-    try d.propose(batch[0..n]);
+    try self.e.proposeDflash(batch[0..n]);
 }
 
 fn pendingFromPath(path: []const u32, follow: []const u32) ?u32 {
