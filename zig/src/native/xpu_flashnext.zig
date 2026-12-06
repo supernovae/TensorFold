@@ -119,7 +119,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         return null;
     }
     const mtp_env = try settings.read(?bool, "XPU_MTP", null);
-    const want_mtp = if (mtp_env == false) false else o.drafts;
+    const dflash = if (o.drafts) o.drafter else null;
+    const want_mtp = dflash == null and mtp_env != false and o.drafts;
     const chunk_busy: u32 = try settings.read(u32, "XPU_CHUNK", @intCast(fn_xpu.ld.chunk_rows));
     const solo_default: u32 = @max(chunk_busy, @as(u32, @intCast(fn_xpu.ld.default_solo_rows)));
     const chunk_solo: u32 = try settings.read(u32, "XPU_CHUNK_SOLO", solo_default);
@@ -139,6 +140,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         .context = @intCast(window),
         .tp = tp,
         .mtp = want_mtp,
+        .drafter = dflash,
         .busy_rows = chunks.busy,
         .solo_rows = chunks.solo,
         .mtp_drafts = mtp_depth,
@@ -157,7 +159,8 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
     const margin: u64 = 2 << 30;
     const per_seq = engine.r.seqBytesPerRank(@intCast(window));
     // First sequence (`own`) is already allocated inside `engine.r.devs[0].allocated`!
-    const ask_extra: u32 = if (o.lanes > 1) @min(o.lanes - 1, 31) else 0;
+    const max_extra: u32 = if (dflash != null) fn_xpu.dflash2.max_streams - 1 else 31;
+    const ask_extra: u32 = if (o.lanes > 1) @min(o.lanes - 1, max_extra) else 0;
     const extra = admit.streamsThatFit(
         .{ .free = mem_free, .size = mem_size, .allocated = engine.r.devs[0].allocated },
         margin,
@@ -201,7 +204,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
             @as(f64, @floatFromInt(engine.allocatedBytesPerRank())) / (1 << 30),
             @as(f64, @floatFromInt(engine.r.ngram.total_bytes)) / (1 << 30),
             window,
-            if (drafted) ", MTP drafts on" else ", plain decode",
+            if (dflash != null) ", DFlash2 drafts on" else if (drafted) ", MTP drafts on" else ", plain decode",
             h.backend.streams,
         },
     );
@@ -213,6 +216,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
         .context_fitted = true,
         .startup = h.startup,
         .logprobs = engine.r.shp.model.fp8,
+        .draft_sources = .{ .drafter = if (dflash) |path| .{ .kind = "DFlash2", .name = o.drafter_name orelse path } else null },
     });
 
     const left_after_streams = mem_free -| (@as(u64, extra) * per_seq);
